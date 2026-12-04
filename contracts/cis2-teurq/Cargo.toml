@@ -1,0 +1,14 @@
+[package]
+name = "clearance-cis2-teurq"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "CIS-2 6-decimal test Euro token (tEURQ) with testnet faucet for escrow settlement."
+
+[dependencies]
+concordium-std = { workspace = true }
+concordium-cis2 = { workspace = true }
+
+[lib]
+crate-type = ["cdylib", "rlib"]
