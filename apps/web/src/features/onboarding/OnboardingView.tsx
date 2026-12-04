@@ -1,7 +1,17 @@
 import { useEffect, useState } from 'react';
-import { Building2, CheckCircle2, Coins, ShieldCheck, Wallet } from 'lucide-react';
+import {
+  Building2,
+  Check,
+  CheckCircle2,
+  Coins,
+  Fingerprint,
+  Fuel,
+  Lock,
+  ShieldCheck,
+  Wallet,
+} from 'lucide-react';
 import { api, type TelemetryResponse } from '@/lib/api';
-import { formatEurMinor, shortHash } from '@/lib/utils';
+import { cn, formatEurMinor, shortHash } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -23,6 +33,7 @@ import {
   Input,
   Slider,
 } from '@/components/ui/field';
+import { Meter, MeterIndicator, MeterTrack } from '@/components/ui/meter';
 
 const REGION_OPTIONS: ReadonlyArray<{ code: string; label: string }> = [
   { code: 'GB', label: 'United Kingdom (GB)' },
@@ -31,6 +42,41 @@ const REGION_OPTIONS: ReadonlyArray<{ code: string; label: string }> = [
   { code: 'NL', label: 'Netherlands (NL)' },
   { code: 'CH', label: 'Switzerland (CH)' },
 ];
+
+const STEPS: ReadonlyArray<{
+  id: 1 | 2 | 3;
+  code: string;
+  title: string;
+  subtitle: string;
+  icon: typeof Wallet;
+}> = [
+  {
+    id: 1,
+    code: '01',
+    title: 'Wallet & Faucet',
+    subtitle: 'Sponsored tEURQ treasury',
+    icon: Wallet,
+  },
+  {
+    id: 2,
+    code: '02',
+    title: 'LEI & Badge Anchor',
+    subtitle: 'ISO 17442 + CIS-8004',
+    icon: Building2,
+  },
+  {
+    id: 3,
+    code: '03',
+    title: 'House Rules & ZK',
+    subtitle: 'Spend caps & 18+ session',
+    icon: ShieldCheck,
+  },
+];
+
+function formatContractRef(value?: string, fallback = '12811,0'): string {
+  const normalized = value && value.includes(',') ? value : fallback;
+  return `<${normalized}>`;
+}
 
 export function OnboardingView({
   telemetry,
@@ -45,8 +91,12 @@ export function OnboardingView({
   const account = principal?.principalAccount ?? '';
 
   const [step, setStep] = useState<1 | 2 | 3>(1);
-  const [entityName, setEntityName] = useState(principal?.entityName ?? 'Acme Quantitative Capital Ltd');
-  const [corporateLei, setCorporateLei] = useState(principal?.corporateLei ?? '5493001KJTIIGC8Y1R12');
+  const [entityName, setEntityName] = useState(
+    principal?.entityName ?? 'Acme Quantitative Capital Ltd',
+  );
+  const [corporateLei, setCorporateLei] = useState(
+    principal?.corporateLei ?? '5493001KJTIIGC8Y1R12',
+  );
   const [jurisdiction, setJurisdiction] = useState(principal?.jurisdiction ?? 'GB');
   const [autoCapEur, setAutoCapEur] = useState(
     principal ? Math.round(principal.autoSpendCapMinor / 1_000_000) : 50,
@@ -59,9 +109,11 @@ export function OnboardingView({
   );
 
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<{ variant: 'success' | 'error'; title: string; detail: string } | null>(
-    null,
-  );
+  const [notice, setNotice] = useState<{
+    variant: 'success' | 'error';
+    title: string;
+    detail: string;
+  } | null>(null);
 
   useEffect(() => {
     if (!principal) return;
@@ -82,7 +134,7 @@ export function OnboardingView({
       if (res.ok) {
         setNotice({
           variant: 'success',
-          title: 'Minted €10,000.00 tEURQ (€0.00 gas sponsored)',
+          title: 'Treasury funded with €10,000.00 tEURQ (€0.00 gas sponsored)',
           detail: `Balance is now ${formatEurMinor(res.data.balanceMinor)} · tx ${shortHash(res.data.txHash, 12, 8)}`,
         });
         onChanged();
@@ -100,12 +152,21 @@ export function OnboardingView({
 
   async function handleBindLei() {
     if (!account) return;
+    const normalizedLei = corporateLei.trim().toUpperCase();
+    if (!/^[A-Z0-9]{20}$/.test(normalizedLei)) {
+      setNotice({
+        variant: 'error',
+        title: 'Invalid ISO 17442 LEI format',
+        detail: 'Enter exactly 20 uppercase alphanumeric characters before anchoring.',
+      });
+      return;
+    }
     setBusy(true);
     setNotice(null);
     try {
       const res = await api.bindLeiBadge({
         principalAccount: account,
-        corporateLei: corporateLei.trim().toUpperCase(),
+        corporateLei: normalizedLei,
         entityName: entityName.trim(),
         jurisdiction: jurisdiction.trim().toUpperCase(),
       });
@@ -135,11 +196,12 @@ export function OnboardingView({
     setNotice(null);
     try {
       const normalizedDaily = Math.max(dailyCapEur, autoCapEur);
+      const activeCountries = countries.length > 0 ? [...countries].sort() : ['GB'];
       const res = await api.saveHouseRules({
         principalAccount: account,
         autoSpendCapMinor: autoCapEur * 1_000_000,
         dailySwarmCapMinor: normalizedDaily * 1_000_000,
-        allowedCountries: countries.length > 0 ? countries : ['GB'],
+        allowedCountries: activeCountries,
         minimumAgeYears: 18,
       });
       if (res.ok) {
@@ -167,52 +229,132 @@ export function OnboardingView({
     );
   }
 
-  const steps: ReadonlyArray<{ id: 1 | 2 | 3; title: string; subtitle: string; icon: typeof Wallet }> = [
-    { id: 1, title: '1. Wallet & Faucet', subtitle: 'Sponsored tEURQ treasury', icon: Wallet },
-    { id: 2, title: '2. LEI & Badge Anchor', subtitle: 'ISO 17442 + CIS-8004', icon: Building2 },
-    { id: 3, title: '3. House Rules & ZK', subtitle: 'Spend caps & 18+ session', icon: ShieldCheck },
-  ];
+  function handleAutoCapInput(raw: string) {
+    const parsed = Number(raw);
+    const next = Number.isFinite(parsed) ? Math.max(5, Math.min(500, Math.round(parsed))) : 5;
+    setAutoCapEur(next);
+    if (dailyCapEur < next) {
+      setDailyCapEur(next);
+    }
+  }
+
+  function handleDailyCapInput(raw: string) {
+    const parsed = Number(raw);
+    const next = Number.isFinite(parsed)
+      ? Math.max(autoCapEur, Math.min(5000, Math.round(parsed)))
+      : autoCapEur;
+    setDailyCapEur(next);
+  }
+
+  const normalizedLei = corporateLei.trim().toUpperCase();
+  const leiValid = /^[A-Z0-9]{20}$/.test(normalizedLei);
+  const normalizedJurisdiction = (jurisdiction.trim() || 'GB').toUpperCase();
+  const effectiveDailyEur = Math.max(dailyCapEur, autoCapEur);
+  const capRatioPct = Math.min(
+    100,
+    Math.max(1, Math.round((autoCapEur / Math.max(1, effectiveDailyEur)) * 100)),
+  );
+  const maxAutonomousTx = Math.floor(effectiveDailyEur / Math.max(1, autoCapEur));
+  const sortedCountries = (countries.length > 0 ? [...countries] : ['GB']).sort();
+  const network = telemetry?.network ?? 'testnet';
+  const principalDid = account
+    ? `did:ccd:${network}:acc:${account}`
+    : `did:ccd:${network}:acc:pending`;
+  const principalDidShort = account
+    ? `did:ccd:${network}:acc:${shortHash(account, 8, 6)}`
+    : 'Loading principal DID…';
+  const badgeId = principal?.badgeId ?? '12802:0:1';
+  const cis8004Ref = telemetry?.contracts.cis8004 ?? '12802,0';
+  const badgeUri = `cis8004://${cis8004Ref}/${badgeId}`;
+  const sponsorPct = telemetry
+    ? Math.round(
+        (telemetry.sponsorTank.remainingCcd / Math.max(1, telemetry.sponsorTank.capacityCcd)) * 100,
+      )
+    : 100;
 
   return (
-    <div className="space-y-6">
-      <div className="grid gap-3 md:grid-cols-3">
-        {steps.map((item) => {
-          const Icon = item.icon;
-          const active = step === item.id;
-          const completed = step > item.id || (item.id === 3 && principal?.onboardingCompleted);
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setStep(item.id)}
-              className={`flex cursor-pointer items-center justify-between gap-3 rounded-xl border p-4 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-                active
-                  ? 'border-ring bg-card shadow-2xs'
-                  : 'border-border bg-card/60 hover:bg-muted/40'
-              }`}
-            >
-              <div className="flex items-center gap-3">
-                <span
-                  className={`flex h-9 w-9 items-center justify-center rounded-lg border ${
-                    active
-                      ? 'border-ring/40 bg-ring/12 text-foreground'
-                      : 'border-border bg-muted text-muted-foreground'
-                  }`}
-                >
-                  <Icon className="h-4 w-4" aria-hidden="true" />
-                </span>
-                <div>
-                  <div className="text-xs font-semibold text-foreground">{item.title}</div>
-                  <div className="text-[11px] text-muted-foreground">{item.subtitle}</div>
+    <div className="space-y-5">
+      <section
+        aria-label="Onboarding progress"
+        className="rounded-xl border border-border bg-card p-2 shadow-2xs"
+      >
+        <div className="grid gap-1.5 md:grid-cols-3">
+          {STEPS.map((item) => {
+            const Icon = item.icon;
+            const active = step === item.id;
+            const completed =
+              step > item.id ||
+              (item.id === 1 && (principal?.teurqBalanceMinor ?? 0) > 0 && step > 1) ||
+              (item.id === 3 && Boolean(principal?.onboardingCompleted));
+
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-current={active ? 'step' : undefined}
+                onClick={() => setStep(item.id)}
+                className={cn(
+                  'group relative flex min-h-14 cursor-pointer flex-col justify-between gap-2 rounded-lg border px-3.5 py-2.5 text-left',
+                  'transition-[background-color,border-color,color] duration-150',
+                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                  active
+                    ? 'border-ring/70 bg-muted/45 text-foreground'
+                    : 'border-transparent bg-transparent text-muted-foreground hover:border-border hover:bg-muted/25 hover:text-foreground',
+                )}
+              >
+                <div className="flex w-full items-center justify-between gap-2.5">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span
+                      className={cn(
+                        'flex h-7 w-7 shrink-0 items-center justify-center rounded-md border text-[11px] font-semibold',
+                        active
+                          ? 'border-primary bg-primary text-primary-foreground'
+                          : completed
+                            ? 'border-success-foreground/30 bg-success text-success-foreground'
+                            : 'border-border bg-muted text-muted-foreground',
+                      )}
+                    >
+                      {completed && !active ? (
+                        <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                      ) : (
+                        <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                        <span className="font-mono-tabular text-[10px] text-muted-foreground">
+                          {item.code}
+                        </span>
+                        <span className="truncate">{item.title}</span>
+                      </div>
+                      <div className="truncate text-[11px] text-muted-foreground">
+                        {item.subtitle}
+                      </div>
+                    </div>
+                  </div>
+                  {completed && (
+                    <CheckCircle2
+                      className="h-4 w-4 shrink-0 text-emerald-700 dark:text-emerald-400"
+                      aria-hidden="true"
+                    />
+                  )}
                 </div>
-              </div>
-              {completed && (
-                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" aria-hidden="true" />
-              )}
-            </button>
-          );
-        })}
-      </div>
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'block h-1 w-full rounded-full transition-[background-color] duration-150',
+                    active
+                      ? 'bg-ring'
+                      : completed
+                        ? 'bg-emerald-600 dark:bg-emerald-500'
+                        : 'bg-secondary',
+                  )}
+                />
+              </button>
+            );
+          })}
+        </div>
+      </section>
 
       {notice && (
         <Alert variant={notice.variant}>
@@ -221,230 +363,493 @@ export function OnboardingView({
         </Alert>
       )}
 
-      {step === 1 && (
-        <Card>
-          <CardHeader>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <CardTitle>Concordium Principal Wallet & Sponsored Faucet</CardTitle>
-                <CardDescription>
-                  Every transaction runs through Protocol 10 gas sponsorship so operators hold zero CCD.
-                </CardDescription>
-              </div>
-              <Badge variant="success" className="font-mono-tabular">
-                €0.00 User Gas
-              </Badge>
-            </div>
-          </CardHeader>
-          <CardPanel className="space-y-4">
-            <div className="grid gap-3 sm:grid-cols-3">
-              <div className="rounded-lg border border-border bg-muted/25 p-3.5">
-                <div className="text-[11px] text-muted-foreground">Principal Account</div>
-                <div className="mt-1 font-mono-tabular text-xs font-semibold">
-                  {principal ? shortHash(principal.principalAccount, 12, 8) : 'Loading…'}
+      <div className="grid items-start gap-5 lg:grid-cols-12">
+        <div className="lg:col-span-7">
+          {step === 1 && (
+            <Card>
+              <CardHeader>
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="font-mono-tabular text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      Step 1 of 3 · Treasury Funding
+                    </div>
+                    <CardTitle>Concordium Principal Wallet &amp; Sponsored Faucet</CardTitle>
+                    <CardDescription>
+                      Protocol 10 gas sponsorship co-signs every settlement call so corporate operators hold zero CCD.
+                    </CardDescription>
+                  </div>
+                  <Badge variant="success" className="font-mono-tabular">
+                    €0.00 User Gas
+                  </Badge>
                 </div>
-              </div>
-              <div className="rounded-lg border border-border bg-muted/25 p-3.5">
-                <div className="text-[11px] text-muted-foreground">Treasury Balance</div>
-                <div className="mt-1 font-mono-tabular text-sm font-semibold">
-                  {principal ? formatEurMinor(principal.teurqBalanceMinor) : '€10,000.00 tEURQ'}
+              </CardHeader>
+              <CardPanel className="space-y-4">
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div className="rounded-lg border border-border bg-muted/25 p-3.5">
+                    <div className="text-[11px] text-muted-foreground">Principal Account</div>
+                    <div
+                      className="mt-1.5 font-mono-tabular text-xs font-semibold text-foreground"
+                      title={account || undefined}
+                    >
+                      {principal ? shortHash(principal.principalAccount, 10, 6) : 'Loading…'}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-border bg-muted/25 p-3.5">
+                    <div className="text-[11px] text-muted-foreground">Treasury Balance</div>
+                    <div
+                      data-slot="monetary-amount"
+                      className="mt-1.5 font-mono-tabular text-sm font-semibold text-foreground"
+                    >
+                      {principal ? formatEurMinor(principal.teurqBalanceMinor) : '€10,000.00 tEURQ'}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-border bg-muted/25 p-3.5">
+                    <div className="text-[11px] text-muted-foreground">CIS-2 Token Contract</div>
+                    <div className="mt-1.5 font-mono-tabular text-xs font-semibold text-foreground">
+                      {formatContractRef(telemetry?.contracts.cis2Teurq, '12811,0')}
+                    </div>
+                  </div>
                 </div>
-              </div>
-              <div className="rounded-lg border border-border bg-muted/25 p-3.5">
-                <div className="text-[11px] text-muted-foreground">CIS-2 Token Contract</div>
-                <div className="mt-1 font-mono-tabular text-xs font-semibold">
-                  {telemetry ? `<${telemetry.contracts.cis2Teurq},0>` : '<12811,0>'}
-                </div>
-              </div>
-            </div>
-            <p className="text-xs leading-relaxed text-muted-foreground">
-              Minting issues <span className="font-mono-tabular text-foreground">10,000.00 tEURQ</span>{' '}
-              (10,000,000,000 minor units, 6 decimals) from <code className="font-mono-tabular">clearance_cis2_teurq::faucet_mint</code>{' '}
-              with a per-call cap of 10,000.00 tEURQ.
-            </p>
-          </CardPanel>
-          <CardFooter>
-            <Button variant="outline" size="sm" loading={busy} onClick={handleFaucet}>
-              <Coins className="h-3.5 w-3.5" aria-hidden="true" />
-              Mint 10,000.00 tEURQ (Sponsored)
-            </Button>
-            <Button size="sm" onClick={() => setStep(2)}>
-              Continue to LEI Anchor
-            </Button>
-          </CardFooter>
-        </Card>
-      )}
 
-      {step === 2 && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Corporate LEI & CIS-8004 Identity Badge</CardTitle>
-            <CardDescription>
-              Bind an ISO 17442 Legal Entity Identifier to the root Concordium credential before delegating Base or Solana keys.
-            </CardDescription>
-          </CardHeader>
-          <CardPanel>
-            <Fieldset>
-              <FieldsetLegend>Corporate Principal Record</FieldsetLegend>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <Field>
-                  <FieldLabel htmlFor="onb-entity">Legal Entity Name</FieldLabel>
-                  <Input
-                    id="onb-entity"
-                    value={entityName}
-                    onChange={(e) => setEntityName(e.target.value)}
-                  />
-                </Field>
-                <Field>
-                  <FieldLabel htmlFor="onb-jurisdiction">Primary Jurisdiction (ISO-3166)</FieldLabel>
-                  <Input
-                    id="onb-jurisdiction"
-                    maxLength={2}
-                    value={jurisdiction}
-                    onChange={(e) => setJurisdiction(e.target.value.toUpperCase())}
-                    className="font-mono-tabular uppercase"
-                  />
-                </Field>
-              </div>
-              <Field>
-                <FieldLabel htmlFor="onb-lei">Corporate LEI (20-char ISO 17442)</FieldLabel>
-                <Input
-                  id="onb-lei"
-                  value={corporateLei}
-                  onChange={(e) => setCorporateLei(e.target.value.toUpperCase())}
-                  className="font-mono-tabular uppercase"
-                />
-                <FieldDescription>
-                  Anchored on-chain as a SHA-256 credential hash under badge{' '}
-                  <span className="font-mono-tabular">{principal?.badgeId ?? '12802:0:1'}</span>. No raw identity documents leave your wallet.
-                </FieldDescription>
-              </Field>
-            </Fieldset>
-          </CardPanel>
-          <CardFooter>
-            <Button variant="ghost" size="sm" onClick={() => setStep(1)}>
-              Back
-            </Button>
-            <Button size="sm" loading={busy} onClick={handleBindLei}>
-              Anchor LEI & CIS-8004 Badge
-            </Button>
-          </CardFooter>
-        </Card>
-      )}
+                <div className="rounded-lg border border-border/80 bg-muted/20 p-4 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                      <Fuel className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+                      Protocol 10 Sponsor Reserve
+                    </span>
+                    <span className="font-mono-tabular text-[11px] text-foreground">
+                      {telemetry
+                        ? `${telemetry.sponsorTank.remainingCcd.toLocaleString('en-US', { maximumFractionDigits: 0 })} / ${telemetry.sponsorTank.capacityCcd.toLocaleString('en-US', { maximumFractionDigits: 0 })} CCD`
+                        : '20,000 / 20,000 CCD'}
+                    </span>
+                  </div>
+                  <Meter
+                    value={sponsorPct}
+                    min={0}
+                    max={100}
+                    aria-label="Sponsor reserve capacity remaining"
+                  >
+                    <MeterTrack>
+                      <MeterIndicator />
+                    </MeterTrack>
+                  </Meter>
+                  <div className="flex flex-wrap items-center justify-between gap-2 font-mono-tabular text-[11px] text-muted-foreground">
+                    <span>
+                      Rate limit: {telemetry?.sponsorTank.maxTxPerHour ?? 30} tx/hr
+                    </span>
+                    <span>
+                      Max expiry: {telemetry?.sponsorTank.maxExpirySeconds ?? 60}s
+                    </span>
+                  </div>
+                </div>
 
-      {step === 3 && (
-        <Card>
-          <CardHeader>
-            <CardTitle>House Rules & Standing Zero-Knowledge Session</CardTitle>
-            <CardDescription>
-              Orders within the auto-spend cap clear autonomously. Anything higher pauses for Principal co-signature via HTTP 402.
-            </CardDescription>
-          </CardHeader>
-          <CardPanel className="space-y-5">
-            <div className="grid gap-5 md:grid-cols-2">
-              <Fieldset>
-                <FieldsetLegend>Per-Transaction Auto-Spend Cap</FieldsetLegend>
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-xs text-muted-foreground">Autonomous ceiling</span>
-                  <div className="w-32">
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  Issuing testnet liquidity credits{' '}
+                  <span className="font-mono-tabular font-medium text-foreground">
+                    €10,000.00 tEURQ
+                  </span>{' '}
+                  (<span className="font-mono-tabular">10,000,000,000</span> minor units, 6 decimals)
+                  via <code className="font-mono-tabular text-foreground">clearance_cis2_teurq::faucet_mint</code>{' '}
+                  with an on-chain per-call ceiling of €10,000.00.
+                </p>
+              </CardPanel>
+              <CardFooter>
+                <Button variant="outline" size="sm" loading={busy} onClick={handleFaucet}>
+                  <Coins className="h-3.5 w-3.5" aria-hidden="true" />
+                  Mint 10,000.00 tEURQ (Sponsored)
+                </Button>
+                <Button size="sm" onClick={() => setStep(2)}>
+                  Continue to LEI Anchor
+                </Button>
+              </CardFooter>
+            </Card>
+          )}
+
+          {step === 2 && (
+            <Card>
+              <CardHeader>
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="font-mono-tabular text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      Step 2 of 3 · Corporate KYB
+                    </div>
+                    <CardTitle>Corporate LEI &amp; CIS-8004 Identity Badge</CardTitle>
+                    <CardDescription>
+                      Bind an ISO 17442 Legal Entity Identifier to the root Concordium credential before delegating Base or Solana keys.
+                    </CardDescription>
+                  </div>
+                  <Badge variant={leiValid ? 'success' : 'warning'} className="font-mono-tabular">
+                    {normalizedLei.length} / 20 chars
+                  </Badge>
+                </div>
+              </CardHeader>
+              <CardPanel>
+                <Fieldset>
+                  <FieldsetLegend>Corporate Principal Record</FieldsetLegend>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <Field>
+                      <FieldLabel htmlFor="onb-entity">Legal Entity Name</FieldLabel>
+                      <Input
+                        id="onb-entity"
+                        value={entityName}
+                        onChange={(e) => setEntityName(e.target.value)}
+                        placeholder="Acme Quantitative Capital Ltd"
+                      />
+                    </Field>
+                    <Field>
+                      <FieldLabel htmlFor="onb-jurisdiction">
+                        Primary Jurisdiction (ISO-3166)
+                      </FieldLabel>
+                      <Input
+                        id="onb-jurisdiction"
+                        maxLength={2}
+                        value={jurisdiction}
+                        onChange={(e) => setJurisdiction(e.target.value.toUpperCase())}
+                        className="font-mono-tabular uppercase"
+                        placeholder="GB"
+                      />
+                    </Field>
+                  </div>
+                  <Field>
+                    <div className="flex items-center justify-between gap-2">
+                      <FieldLabel htmlFor="onb-lei">
+                        Corporate LEI (20-char ISO 17442)
+                      </FieldLabel>
+                      <span
+                        className={cn(
+                          'font-mono-tabular text-[11px] font-medium',
+                          leiValid
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : 'text-amber-800 dark:text-amber-300',
+                        )}
+                      >
+                        {leiValid ? 'Valid ISO 17442 length' : 'Requires 20 alphanumeric chars'}
+                      </span>
+                    </div>
                     <Input
-                      aria-label="Per-transaction auto-spend cap in euros"
-                      type="number"
+                      id="onb-lei"
+                      maxLength={20}
+                      value={corporateLei}
+                      onChange={(e) =>
+                        setCorporateLei(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))
+                      }
+                      className="font-mono-tabular uppercase tracking-wide"
+                      placeholder="5493001KJTIIGC8Y1R12"
+                    />
+                    <FieldDescription>
+                      Anchored on-chain as a SHA-256 credential digest under badge{' '}
+                      <span className="font-mono-tabular text-foreground">{badgeId}</span> via{' '}
+                      <code className="font-mono-tabular text-foreground">
+                        cis8004.register
+                      </code>
+                      . Raw corporate filings never leave your wallet.
+                    </FieldDescription>
+                  </Field>
+                </Fieldset>
+              </CardPanel>
+              <CardFooter>
+                <Button variant="ghost" size="sm" onClick={() => setStep(1)}>
+                  Back
+                </Button>
+                <Button
+                  size="sm"
+                  loading={busy}
+                  disabled={!leiValid || !entityName.trim()}
+                  onClick={handleBindLei}
+                >
+                  Anchor LEI &amp; CIS-8004 Badge
+                </Button>
+              </CardFooter>
+            </Card>
+          )}
+
+          {step === 3 && (
+            <Card>
+              <CardHeader>
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="font-mono-tabular text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      Step 3 of 3 · Autonomous Spending Policy
+                    </div>
+                    <CardTitle>House Rules &amp; Standing Zero-Knowledge Session</CardTitle>
+                    <CardDescription>
+                      Orders within the auto-spend ceiling clear autonomously. Higher amounts pause via HTTP 402 for Principal co-signature.
+                    </CardDescription>
+                  </div>
+                  <Badge variant="info" className="font-mono-tabular">
+                    Zero-PII 18+
+                  </Badge>
+                </div>
+              </CardHeader>
+              <CardPanel className="space-y-5">
+                <div className="grid gap-4 md:grid-cols-2">
+                  <Fieldset>
+                    <FieldsetLegend>Per-Tx Auto-Spend Cap</FieldsetLegend>
+                    <div className="flex items-center justify-between gap-3">
+                      <label htmlFor="onb-auto-cap" className="text-xs text-muted-foreground">
+                        Autonomous ceiling (€)
+                      </label>
+                      <div className="w-28">
+                        <Input
+                          id="onb-auto-cap"
+                          type="number"
+                          min={5}
+                          max={500}
+                          step={5}
+                          value={autoCapEur}
+                          onChange={(e) => handleAutoCapInput(e.target.value)}
+                          className="h-8 text-right font-mono-tabular"
+                        />
+                      </div>
+                    </div>
+                    <Slider
+                      ariaLabel="Per-transaction auto-spend cap slider"
                       min={5}
                       max={500}
+                      step={5}
                       value={autoCapEur}
-                      onChange={(e) => setAutoCapEur(Math.max(5, Math.min(500, Number(e.target.value) || 5)))}
-                      className="h-8 text-right font-mono-tabular"
+                      onValueChange={(val) => {
+                        setAutoCapEur(val);
+                        if (dailyCapEur < val) setDailyCapEur(val);
+                      }}
                     />
-                  </div>
-                </div>
-                <Slider
-                  ariaLabel="Per-transaction auto-spend cap slider"
-                  min={5}
-                  max={500}
-                  step={5}
-                  value={autoCapEur}
-                  onValueChange={(val) => {
-                    setAutoCapEur(val);
-                    if (dailyCapEur < val) setDailyCapEur(val);
-                  }}
-                />
-                <p className="text-[11px] text-muted-foreground">
-                  Above <span className="font-mono-tabular text-foreground">€{autoCapEur.toFixed(2)} tEURQ</span>, checkout requires Principal co-sign.
-                </p>
-              </Fieldset>
+                    <p className="text-[11px] text-muted-foreground">
+                      Above{' '}
+                      <span className="font-mono-tabular font-medium text-foreground">
+                        €{autoCapEur.toFixed(2)} tEURQ
+                      </span>
+                      , checkout pauses for Principal approval.
+                    </p>
+                  </Fieldset>
 
-              <Fieldset>
-                <FieldsetLegend>24-Hour Rolling Swarm Cap</FieldsetLegend>
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-xs text-muted-foreground">Daily fleet limit</span>
-                  <div className="w-32">
-                    <Input
-                      aria-label="Daily rolling swarm cap in euros"
-                      type="number"
-                      min={autoCapEur}
+                  <Fieldset>
+                    <FieldsetLegend>24h Rolling Swarm Cap</FieldsetLegend>
+                    <div className="flex items-center justify-between gap-3">
+                      <label htmlFor="onb-daily-cap" className="text-xs text-muted-foreground">
+                        Daily fleet limit (€)
+                      </label>
+                      <div className="w-28">
+                        <Input
+                          id="onb-daily-cap"
+                          type="number"
+                          min={autoCapEur}
+                          max={5000}
+                          step={20}
+                          value={effectiveDailyEur}
+                          onChange={(e) => handleDailyCapInput(e.target.value)}
+                          className="h-8 text-right font-mono-tabular"
+                        />
+                      </div>
+                    </div>
+                    <Slider
+                      ariaLabel="Daily rolling swarm cap slider"
+                      min={20}
                       max={5000}
-                      value={dailyCapEur}
-                      onChange={(e) =>
-                        setDailyCapEur(Math.max(autoCapEur, Math.min(5000, Number(e.target.value) || autoCapEur)))
-                      }
-                      className="h-8 text-right font-mono-tabular"
+                      step={20}
+                      value={effectiveDailyEur}
+                      onValueChange={(val) => setDailyCapEur(Math.max(autoCapEur, val))}
                     />
+                    <p className="text-[11px] text-muted-foreground">
+                      Enforced on-chain across all delegated keys in{' '}
+                      <code className="font-mono-tabular text-foreground">
+                        clearance_swarm_registry
+                      </code>
+                      .
+                    </p>
+                  </Fieldset>
+                </div>
+
+                <Fieldset>
+                  <div className="flex items-center justify-between gap-2">
+                    <FieldsetLegend>
+                      Allowed Merchant Jurisdictions (Web3ID Set Membership)
+                    </FieldsetLegend>
+                    <span className="font-mono-tabular text-[11px] text-muted-foreground">
+                      {sortedCountries.length} active
+                    </span>
+                  </div>
+                  <div className="grid gap-2.5 sm:grid-cols-2 md:grid-cols-3">
+                    {REGION_OPTIONS.map((region) => (
+                      <div
+                        key={region.code}
+                        className="flex min-h-9 items-center rounded-md border border-border/70 bg-card px-2.5 py-1.5"
+                      >
+                        <Checkbox
+                          id={`region-${region.code}`}
+                          label={region.label}
+                          checked={countries.includes(region.code)}
+                          onCheckedChange={(checked) => toggleCountry(region.code, checked)}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </Fieldset>
+
+                <Alert variant="info">
+                  <AlertTitle>Zero-PII Age &amp; Residency Assurance</AlertTitle>
+                  <AlertDescription>
+                    Web3ID proves adult status (18+) and allowed jurisdiction without disclosing date of birth or passport data, supporting Article 12 auditability and compliance with the UK Online Safety Act penalty regime of{' '}
+                    <span className="font-semibold">
+                      £18 million or 10% of qualifying worldwide revenue
+                    </span>
+                    .
+                  </AlertDescription>
+                </Alert>
+              </CardPanel>
+              <CardFooter>
+                <Button variant="ghost" size="sm" onClick={() => setStep(2)}>
+                  Back
+                </Button>
+                <div className="flex flex-wrap gap-2">
+                  <Button variant="outline" size="sm" onClick={onGoCommand}>
+                    Open Command Center
+                  </Button>
+                  <Button size="sm" loading={busy} onClick={handleSaveRules}>
+                    Sign Standing ZK Session
+                  </Button>
+                </div>
+              </CardFooter>
+            </Card>
+          )}
+        </div>
+
+        <aside aria-label="On-chain policy and credential preview" className="lg:col-span-5 lg:sticky lg:top-20">
+          <Card>
+            <CardHeader className="pb-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Fingerprint className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+                  <CardTitle>On-Chain Policy &amp; Credential</CardTitle>
+                </div>
+                <Badge
+                  variant={principal?.onboardingCompleted ? 'success' : 'outline'}
+                  className="font-mono-tabular"
+                >
+                  {principal?.onboardingCompleted ? 'Anchored' : 'Live Draft'}
+                </Badge>
+              </div>
+              <CardDescription>
+                Updates immediately as entity records, caps, and jurisdiction filters change.
+              </CardDescription>
+            </CardHeader>
+            <CardPanel className="space-y-4">
+              <div className="flex items-baseline justify-between gap-3 border-b border-border/70 pb-3.5">
+                <div className="min-w-0">
+                  <div className="truncate text-xs font-semibold text-foreground">
+                    {entityName.trim() || 'Unnamed Corporate Principal'}
+                  </div>
+                  <div className="mt-0.5 font-mono-tabular text-[11px] text-muted-foreground">
+                    LEI {normalizedLei || '—'} · {normalizedJurisdiction}
                   </div>
                 </div>
-                <Slider
-                  ariaLabel="Daily rolling swarm cap slider"
-                  min={20}
-                  max={5000}
-                  step={20}
-                  value={dailyCapEur}
-                  onValueChange={(val) => setDailyCapEur(Math.max(autoCapEur, val))}
-                />
-                <p className="text-[11px] text-muted-foreground">
-                  Enforced on-chain across all Base and Solana sub-agents in{' '}
-                  <code className="font-mono-tabular">clearance_swarm_registry</code>.
-                </p>
-              </Fieldset>
-            </div>
-
-            <Fieldset>
-              <FieldsetLegend>Allowed Merchant Jurisdictions (Web3ID Set Membership)</FieldsetLegend>
-              <div className="grid gap-2.5 sm:grid-cols-3">
-                {REGION_OPTIONS.map((region) => (
-                  <Checkbox
-                    key={region.code}
-                    id={`region-${region.code}`}
-                    label={region.label}
-                    checked={countries.includes(region.code)}
-                    onCheckedChange={(checked) => toggleCountry(region.code, checked)}
-                  />
-                ))}
+                <div className="shrink-0 text-right">
+                  <div className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                    Treasury
+                  </div>
+                  <div
+                    data-slot="monetary-amount"
+                    className="font-mono-tabular text-sm font-semibold text-foreground"
+                  >
+                    {principal ? formatEurMinor(principal.teurqBalanceMinor, 'tEURQ') : '€10,000.00 tEURQ'}
+                  </div>
+                </div>
               </div>
-            </Fieldset>
 
-            <Alert variant="info">
-              <AlertTitle>Zero-PII Age & Residency Assurance</AlertTitle>
-              <AlertDescription>
-                Web3ID proves adult status (18+) and allowed jurisdiction without disclosing date of birth or passport data, aligned with the UK Online Safety Act penalty threshold of{' '}
-                <span className="font-semibold">£18 million or 10% of qualifying worldwide revenue</span> and EU AI Act Article 12 logging obligations.
-              </AlertDescription>
-            </Alert>
-          </CardPanel>
-          <CardFooter>
-            <Button variant="ghost" size="sm" onClick={() => setStep(2)}>
-              Back
-            </Button>
-            <div className="flex flex-wrap gap-2">
-              <Button variant="outline" size="sm" onClick={onGoCommand}>
-                Open Command Center
-              </Button>
-              <Button size="sm" loading={busy} onClick={handleSaveRules}>
-                Sign Standing ZK Session
-              </Button>
-            </div>
-          </CardFooter>
-        </Card>
-      )}
+              <dl className="space-y-2 text-[11px]">
+                <div className="flex items-center justify-between gap-3">
+                  <dt className="shrink-0 text-muted-foreground">Principal DID</dt>
+                  <dd
+                    className="truncate font-mono-tabular font-medium text-foreground"
+                    title={principalDid}
+                  >
+                    {principalDidShort}
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between gap-3">
+                  <dt className="shrink-0 text-muted-foreground">CIS-8004 Badge URI</dt>
+                  <dd
+                    className="truncate font-mono-tabular font-medium text-foreground"
+                    title={badgeUri}
+                  >
+                    {badgeUri}
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between gap-3">
+                  <dt className="shrink-0 text-muted-foreground">LEI Digest Status</dt>
+                  <dd className="font-mono-tabular text-foreground">
+                    {leiValid
+                      ? shortHash(principal?.leiCredentialHash ?? 'sha256:pending', 10, 6)
+                      : 'Incomplete LEI'}
+                  </dd>
+                </div>
+              </dl>
+
+              <div className="space-y-2 rounded-lg border border-border/80 bg-muted/25 p-3">
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="font-medium text-foreground">Auto-Cap vs Daily Ceiling</span>
+                  <span className="font-mono-tabular text-muted-foreground">
+                    {capRatioPct}% per tx
+                  </span>
+                </div>
+                <div className="flex items-baseline justify-between gap-2 font-mono-tabular text-xs">
+                  <span className="font-semibold text-foreground">
+                    €{autoCapEur.toLocaleString('en-US', { minimumFractionDigits: 2 })} auto
+                  </span>
+                  <span className="text-muted-foreground">
+                    / €{effectiveDailyEur.toLocaleString('en-US', { minimumFractionDigits: 2 })} 24h
+                  </span>
+                </div>
+                <Meter
+                  value={capRatioPct}
+                  min={0}
+                  max={100}
+                  aria-label="Per-transaction auto-spend cap ratio against 24-hour rolling swarm cap"
+                >
+                  <MeterTrack>
+                    <MeterIndicator />
+                  </MeterTrack>
+                </Meter>
+                <div className="flex items-center justify-between font-mono-tabular text-[10px] text-muted-foreground">
+                  <span>Up to {maxAutonomousTx} max-cap auto tx/24h</span>
+                  <span>Co-sign above €{autoCapEur.toFixed(0)}</span>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                    <Lock className="h-3 w-3 text-muted-foreground" aria-hidden="true" />
+                    Web3ID Zero-PII Predicates
+                  </span>
+                  <span className="font-mono-tabular text-[10px] text-emerald-700 dark:text-emerald-400">
+                    raw_pii_stored = FALSE
+                  </span>
+                </div>
+                <div className="space-y-1 rounded-lg border border-border bg-background px-3 py-2.5 font-mono-tabular text-[11px] text-foreground">
+                  <div>dob &lt;= 20081123</div>
+                  <div className="break-all">
+                    countryOfResidence in &#123;{sortedCountries.join(', ')}&#125;
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-success-foreground/25 bg-success/55 p-3 text-[11px] text-success-foreground">
+                <div className="flex items-center gap-1.5 font-semibold">
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  UK Online Safety Act Compliance Shield
+                </div>
+                <p className="mt-1 leading-relaxed">
+                  Zero-disclosure adult verification mitigates statutory exposure of{' '}
+                  <span className="font-semibold">
+                    £18 million or 10% of qualifying worldwide revenue
+                  </span>
+                  .
+                </p>
+              </div>
+            </CardPanel>
+          </Card>
+        </aside>
+      </div>
     </div>
   );
 }

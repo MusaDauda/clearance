@@ -49,6 +49,7 @@ function ClearanceConsole() {
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [killSwitchOpen, setKillSwitchOpen] = useState(false);
+  const [delegateOpenRequest, setDelegateOpenRequest] = useState(0);
   const [auditCategory, setAuditCategory] = useState('ALL');
 
   const navigate = useCallback((next: RoutePath) => {
@@ -166,6 +167,18 @@ function ClearanceConsole() {
     });
   }, [invalidateAll]);
 
+  const handleQuickFaucet = useCallback(() => {
+    if (!resolvedPrincipal) return;
+    void api.faucetMint(resolvedPrincipal, 10_000_000_000).then(() => {
+      invalidateAll();
+    });
+  }, [resolvedPrincipal, invalidateAll]);
+
+  const handleQuickDelegate = useCallback(() => {
+    navigate('/command');
+    setDelegateOpenRequest((count) => count + 1);
+  }, [navigate]);
+
   const effectiveOpState: OperationalState =
     opState !== 'live'
       ? opState
@@ -211,9 +224,11 @@ function ClearanceConsole() {
           {route === '/command' && (
             <CommandCenterView
               principal={topologyQuery.data?.principal ?? telemetryQuery.data?.principal}
+              telemetry={telemetryQuery.data}
               agents={topologyQuery.data?.agents ?? []}
               handshakes={topologyQuery.data?.recentHandshakes ?? []}
               escalations={escalationsQuery.data?.escalations ?? []}
+              delegateOpenRequest={delegateOpenRequest}
               onChanged={invalidateAll}
             />
           )}
@@ -228,6 +243,7 @@ function ClearanceConsole() {
             <ReputationView
               sellers={reputationQuery.data?.sellers ?? []}
               contract={reputationQuery.data?.contract}
+              principalAccount={resolvedPrincipal}
               onChanged={invalidateAll}
             />
           )}
@@ -256,6 +272,8 @@ function ClearanceConsole() {
         onNavigate={navigate}
         onOpenKillSwitch={() => setKillSwitchOpen(true)}
         onResetDemo={handleResetDemo}
+        onQuickFaucet={handleQuickFaucet}
+        onQuickDelegate={handleQuickDelegate}
       />
     </>
   );
