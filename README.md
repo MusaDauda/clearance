@@ -16,25 +16,26 @@ flowchart LR
 
 Key capabilities:
 
-- **Cross-chain delegation and kill switch**: CIS-8 canonical key binding (`CIS-8/v1/canonical`) for up to 2,000 sub-agents per principal, live freeze/resume and cap editing via `PATCH /api/v1/swarm/agents/:id`, and an O(1) epoch-bump kill switch (`clearance_swarm_registry.revoke_all_swarm`).
+- **Cross-chain delegation and kill switch**: Cryptographically verified CIS-8 canonical key binding (`CIS-8/v1/canonical` via `POST /api/v1/swarm/cis8/sign-demo` and `POST /api/v1/swarm/agents`) with 3-step sequential Concordium finality hashes (`cis8TxHash`, `cis8004TxHash`, `policyTxHash`) for up to 2,000 sub-agents per principal, live freeze/resume and cap editing via `PATCH /api/v1/swarm/agents/:id`, and an O(1) epoch-bump kill switch (`clearance_swarm_registry.revoke_all_swarm`).
+- **Autonomous x402 buyer SDK**: `ClearanceAgentClient` in `@clearance/sdk` automates HTTP `402` challenge discovery, origin manifest verification, standing-session settlement (`SETTLED`, `HUMAN_CONSENT_REQUIRED`, or `BLOCKED`), and verified buyer feedback submission, demonstrated end-to-end by `pnpm demo:agent` (`scripts/run-agent-demo.ts`).
 - **Pre-ZK merchant domain verification**: `WellKnownDomainVerifier` checks `/.well-known/concordium-domain.json` origin equality, Ed25519 account-key signatures, hosted agent-card SHA-256 hashes, and private/link-local SSRF rules before transmitting any proof or funds.
 - **Zero-PII Web3ID eligibility and tiered consent**: Predicate-only `AttributeInRange` (18+ age) and `AttributeInSet` (jurisdiction) proofs under the UK Online Safety Act 2023 (`£18 million or 10% of qualifying worldwide revenue`). Requests containing `RevealAttribute` are rejected for autonomous checkout. Orders `<= €50.00` auto-settle via standing session; orders `> €50.00` pause with HTTP `402 HUMAN_CONSENT_REQUIRED` for on-chain principal co-sign.
 - **Protocol 10 gas sponsorship**: Co-signs allowlisted `updateContract` and `tokenUpdate` transactions with `<= 60s` expiry (35s default), 30 tx/hr rate limiting, and a 5.00 CCD daily gas cap per sender.
-- **Dual settlement rails**: `Cis2EscrowRail` provides commit-reveal SLA escrow with permissionless timeout refunds for CIS-2 `tEURQ` and native `CCD`; `PltDirectRail` handles direct account-to-account Protocol-Level Token (`EURQ`) transfers with memo binding.
+- **Dual settlement rails and SLA timeout reaper**: `Cis2EscrowRail` provides commit-reveal SLA escrow with permissionless timeout refunds for CIS-2 `tEURQ` and native `CCD`, paired with `SlaWatcher` (`/api/v1/escrow/reap-expired` and `/api/v1/escrow/watcher`) for automated expired-order reclamation; `PltDirectRail` handles direct account-to-account Protocol-Level Token (`EURQ`) transfers with memo binding.
 - **Two-tier Sybil defense**: Deduplicates merchant feedback by `(seller_badge_id, buyer_principal)` across delegated sub-agents and by `(seller_badge_id, identity_nullifier)` across sibling accounts using HMAC-SHA256 + Ed25519 attestations with immediate `Buffer.fill(0)` memory zeroization.
-- **Compliance and audit trail**: PostgreSQL 18 `FORCE ROW LEVEL SECURITY` in the `cl` schema and Ed25519-signed RFC 8785 JSON + PDF dossiers for EU AI Act Article 12 (`Regulation (EU) 2024/1689`) with a judicial Privacy Guardian escalation packet.
+- **Corporate LEI credentials, compliance, and transactional outbox**: W3C `CorporateLeiCredential` issuance and Ed25519 verification (`/api/v1/lei/issue`, `/api/v1/lei/verify`), PostgreSQL 18 `FORCE ROW LEVEL SECURITY` across 14 tables in the `cl` schema (`001_clearance_schema.sql` and `002_operational_outbox_and_lei.sql`), transactional webhook outbox receipts (`/api/v1/webhooks/outbox`), and Ed25519-signed RFC 8785 JSON + PDF dossiers for EU AI Act Article 12 (`Regulation (EU) 2024/1689`) with a judicial Privacy Guardian escalation packet.
 
 ## Workspace Layout
 
 | Path | Package / Artifact | Description |
 | --- | --- | --- |
 | `contracts/` | `clearance-swarm-registry`, `clearance-cis2-teurq`, `clearance-escrow`, `clearance-reputation` | Four Rust smart contracts targeting `wasm32-unknown-unknown` (`concordium-std` 11.0, `concordium-cis2` 7.0) and `deploy/init_params/*.json` files. |
-| `packages/sdk` | `@clearance/sdk` | Shared TypeScript library: RFC 8785 JCS canonicalizer, CIS-8 signing/verification, registry client with gRPC fallback, domain verifier, Web3ID verifier, consent router, sponsor service, settlement lock provider, nullifier service, and dossier exporter. |
-| `apps/api` | `@clearance/api` | Fastify 5 API server exposing x402 checkout, swarm management, escrow, reputation, red-team scenarios, compliance export, SSE stream (`/api/v1/events/stream`), and PostgreSQL 18 migration `migrations/001_clearance_schema.sql`. |
-| `apps/web` | `@clearance/web` | React 19, Vite 6, Base UI, and Tailwind CSS v4 operator console covering `/onboarding`, `/command`, `/escrow`, `/reputation`, `/red-team`, and `/compliance`. |
+| `packages/sdk` | `@clearance/sdk` | Shared TypeScript library: `ClearanceAgentClient`, `CorporateLeiIssuer` / ISO 17442 validator, RFC 8785 JCS canonicalizer, CIS-8 signing/verification, registry client with gRPC fallback, domain verifier, Web3ID verifier, consent router, sponsor service, settlement lock provider, nullifier service, and dossier exporter. |
+| `apps/api` | `@clearance/api` | Fastify 5 API server exposing x402 checkout, verified CIS-8 swarm delegation, `SlaWatcher` escrow timeout reaper, W3C `CorporateLeiCredential` routes, reputation, red-team scenarios, compliance export, transactional webhook outbox (`/api/v1/webhooks/outbox`), SSE stream (`/api/v1/events/stream`), and PostgreSQL 18 migrations `001_clearance_schema.sql` and `002_operational_outbox_and_lei.sql`. |
+| `apps/web` | `@clearance/web` | React 19, Vite 6, Base UI, and Tailwind CSS v4 operator console covering `/onboarding` (Concordium Browser Wallet detection + W3C LEI credential preview), `/command` (signed CIS-8 delegation), `/escrow` (batch expired-escrow reaper), `/reputation`, `/red-team`, and `/compliance` (webhook outbox telemetry). |
 | `infra/` | `compose.yaml` | Local Docker Compose definition for PostgreSQL 18 (`postgres:18-alpine`) and Redis 7 (`redis:7-alpine`). |
 | `tests/` | Vitest + Playwright | End-to-end integration (`tests/integration/`), adversarial security (`tests/security/`), and browser UI/WCAG 2.2 AA (`tests/e2e/console.spec.ts`) test suites. |
-| `scripts/` | `build-contracts.ps1` | PowerShell helper for building `.wasm` or `cargo-concordium` `.wasm.v1` contract artifacts and `.schema.bin` schemas. |
+| `scripts/` | `run-agent-demo.ts`, `build-contracts.ps1` | Standalone `ClearanceAgentClient` CLI workflow (`pnpm demo:agent`) and PowerShell helper for compiling `.wasm` / `.wasm.v1` contract artifacts. |
 
 ## Prerequisites
 
@@ -69,7 +70,7 @@ Key capabilities:
    ```bash
    docker compose -f infra/compose.yaml up -d
    ```
-   PostgreSQL initializes `apps/api/migrations/001_clearance_schema.sql` automatically on first boot. To mirror API audit events into PostgreSQL, set `USE_POSTGRES=true` alongside `DATABASE_URL` in your environment.
+   PostgreSQL initializes `apps/api/migrations/001_clearance_schema.sql` and `apps/api/migrations/002_operational_outbox_and_lei.sql` in lexical order on first boot. To mirror API audit events into PostgreSQL, set `USE_POSTGRES=true` alongside `DATABASE_URL` in your environment.
 
 4. Start the Fastify API server and web console in separate terminals:
    ```bash
@@ -100,6 +101,9 @@ pnpm build
 # Run all Vitest suites (unit, api, integration, security)
 pnpm test
 
+# Run the standalone autonomous x402 buyer CLI workflow against an ephemeral API server
+pnpm demo:agent
+
 # Run Playwright E2E and WCAG 2.2 AA accessibility tests
 pnpm test:e2e
 
@@ -109,6 +113,7 @@ cargo build --workspace --target wasm32-unknown-unknown --release
 
 Additional root scripts defined in `package.json`:
 
+- `pnpm demo:agent` — Boots Fastify on `127.0.0.1:0` and runs `ClearanceAgentClient` across autonomous `€15.00 tEURQ` settlement, `acme-data-verify.io` phishing rejection (`403 DOMAIN_IDENTITY_MISMATCH`), `€500.00 tEURQ` human co-sign + SHA-256 reveal, verified buyer feedback, and Article 12 dossier verification
 - `pnpm test:unit` — SDK unit tests (`packages/sdk/test`)
 - `pnpm test:api` — API route tests (`apps/api/test`)
 - `pnpm test:integration` — Cross-package and compiled Wasm export checks (`tests/integration`)

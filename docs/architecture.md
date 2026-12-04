@@ -122,6 +122,12 @@ Supported delegated key types:
 - **`evm-secp256k1`** (Base / `eip155:8453`): 33-byte compressed secp256k1 public keys (or 20-byte addresses on-chain); signed and verified with `viem`.
 - **`solana-ed25519`** (Solana / `solana:devnet`): 32-byte Ed25519 public keys; signed and verified with `tweetnacl` detached signatures.
 
+### Cryptographic CIS-8 Verification & 3-Step Sequential Finality
+
+- **Signed demo keypair endpoint**: `POST /api/v1/swarm/cis8/sign-demo` generates a fresh `evm-secp256k1` or `solana-ed25519` keypair and signs the exact `buildCis8CanonicalPayload` message via `signCis8EvmSecp256k1` or `signCis8SolanaEd25519`, returning `{ publicKeyHex, derivedAddress, cis8SignatureHex, canonicalMessageHex, domainTag }`.
+- **Server-side ownership verification**: When `cis8SignatureHex` is supplied to `POST /api/v1/swarm/agents`, the API verifies the signature over `CIS-8/v1/canonical` via `verifyCis8ExternalSignature` and rejects invalid or tampered proofs fail-closed with HTTP `403 INVALID_CIS8_SIGNATURE`.
+- **Sequential Concordium registration hashes**: Each delegated `SubAgentRecord` records three sequential finality hashes (`cis8TxHash` for CIS-8 external key binding, `cis8004TxHash` for CIS-8004 agent badge anchoring, and `policyTxHash` for the sponsored `clearance_swarm_registry` policy overlay), persisted in `cl.sub_agents` and surfaced in the `/command` delegation workflow.
+
 Agent metadata cards (`buildAgentCard` in `packages/sdk/src/crypto/jcs.ts`) follow `https://eips.ethereum.org/EIPS/eip-8004#registration-v1` and are canonicalized via RFC 8785 (JCS) prior to SHA-256 hashing (`metadataHashHex`). Binding an external public key already owned by another principal fails with HTTP `409 EXTERNAL_KEY_ALREADY_BOUND`.
 
 ### Sub-Agent Freeze/Resume and Live Cap Editing
@@ -186,6 +192,29 @@ Local merchant discovery fixtures are served at `GET /.well-known/concordium-dom
 
 An initial `POST /api/v1/x402/checkout` without a proof header or session flag returns HTTP `402 PAYMENT_AND_ZK_REQUIRED` containing the scoped `X402ChallengePayload`.
 
+### Autonomous Buyer SDK (`ClearanceAgentClient`) & CLI Workflow
+
+`ClearanceAgentClient` (`packages/sdk/src/agent/client.ts`) wraps the x402 handshake and Sybil-resistant review lifecycle for autonomous buyer runtimes:
+
+1. **Challenge discovery**: Sends an initial `POST /api/v1/x402/checkout` without credentials, expecting HTTP `402` + `WWW-Authenticate: X402-Concordium` and extracting `challenge`.
+2. **Origin & challenge binding check**: Confirms `challenge.sellerDomain` matches the normalized target `merchantDomain` and `challenge.zkChallengeHash` is non-empty (plus optional `/.well-known/concordium-domain.json` 128-hex signature verification when `verifyOriginManifest` is enabled).
+3. **Standing-session execution**: Retries `POST /api/v1/x402/checkout` with `orderId: challenge.orderId`, `useStandingSession: true`, and `autoCompleteReveal: true`, returning a discriminated `AgentPurchaseOutcome`:
+   - `SETTLED` (`HTTP 200`) with `orderId`, `txHash`, `payloadSha256`, `regulatoryShield`, and `trace`.
+   - `HUMAN_CONSENT_REQUIRED` (`HTTP 402`) with `escalation` and `trace`.
+   - `BLOCKED` (`HTTP 401`/`403`/`404`/`409`/`422`) with `httpStatus`, `code`, and `message`.
+4. **Verified review submission**: `submitVerifiedReview` requests a zeroized nullifier attestation from `POST /api/v1/reputation/nullifier` and posts the signed review to `POST /api/v1/reputation/feedback`.
+
+`scripts/run-agent-demo.ts` (`pnpm demo:agent`) boots Fastify on `127.0.0.1:0` and runs `ClearanceAgentClient` end-to-end across an autonomous `€15.00 tEURQ` purchase (`Released`), a blocked `acme-data-verify.io` phishing attempt (`403 DOMAIN_IDENTITY_MISMATCH`, `€0.00` lost), a `€500.00 tEURQ` principal co-sign approval + SHA-256 delivery reveal, a verified buyer review (`201`), and Article 12 dossier signature verification (`valid: true`).
+
+## Corporate LEI Verifiable Credentials & Browser Wallet Detection
+
+- **ISO 17442 validation & W3C credential signing**: `packages/sdk/src/lei/issuer.ts` provides `validateIso17442Lei` (20-character `[A-Z0-9]{18}[0-9]{2}` structure check plus optional ISO 7064 Mod 97-10 checksum via `computeIso17442Mod97`) and `CorporateLeiIssuer` for issuing and verifying W3C `CorporateLeiCredential` documents (`@context: ['https://www.w3.org/2018/credentials/v1']`, `type: ['VerifiableCredential', 'CorporateLeiCredential']`) signed with Ed25519 over RFC 8785 canonical JSON SHA-256 digests.
+- **API routes (`apps/api/src/routes/lei.ts`)**:
+  - `POST /api/v1/lei/issue` — Validates `^[A-Z0-9]{20}$` (`400 INVALID_LEI_FORMAT`), signs and stores a W3C `CorporateLeiCredential`, updates principal LEI metadata, and logs a `DELEGATION` audit event.
+  - `GET /api/v1/lei/credentials` — Returns the active `CorporateLeiVcRecord` for a principal.
+  - `POST /api/v1/lei/verify` — Recomputes the RFC 8785 SHA-256 digest and verifies the Ed25519 signature (`{ valid, recomputedSha256Hex, reason? }`).
+- **Concordium Browser Wallet detection (`apps/web/src/lib/wallet.ts`)**: `hasBrowserWalletExtension()` and `connectBrowserWallet()` inspect `window.concordium` without untyped casts, connecting to the injected extension when present (`mode: 'browser_extension'`) or falling back cleanly to `mode: 'sponsored_demo_signer'` during `/onboarding`.
+
 ## Protocol 10 Gas Sponsorship Guardrails
 
 `SponsorService` (`packages/sdk/src/sponsor/service.ts`) co-signs `updateContract` and `tokenUpdate` transactions over `CONCORDIUM_P10_SPONSOR:<sha256(JCS(canonicalPayload))>`, producing `userGasCostMicroCcd: '0'` receipts (default estimated contract tx fee: `120_000` microCCD; default local tank capacity: `20,000 CCD`).
@@ -207,6 +236,14 @@ Endpoints: `GET /api/v1/sponsor/status` and `POST /api/v1/sponsor/cosign`.
 | --- | --- | --- | --- |
 | `Cis2EscrowRail` | `cis2_teurq_escrow`, `native_ccd_escrow` | Sponsored `updateContract` (`clearance_escrow`) | Smart-contract commit-reveal SLA escrow (`Locked -> Committed -> Released`, or permissionless `Refunded` after deadline). Used because Protocol-Level Tokens cannot yet be held in smart contracts. |
 | `PltDirectRail` | `plt_direct` | Sponsored `tokenUpdate` (`EURQ`) | Direct account-to-account PLT transfer carrying memo `CLEARANCE:<orderId>:<expectedSchemaHash>`. Finalizes directly as `DirectSettled` without contract lock. |
+
+### Automated SLA Timeout Reaper (`SlaWatcher`)
+
+`SlaWatcher` (`apps/api/src/services/sla-watcher.ts`) reclaims expired escrows where `Date.now() > Date.parse(deadlineIso)` while in `Locked` or `Committed` status:
+
+- `reapExpired(principalAccount?)` invokes `Cis2EscrowRail.claimTimeoutRefund`, returns 100% of locked principal funds to `principal.teurqBalanceMinor`, appends an `ESCROW` audit record (with matching webhook outbox receipt), and broadcasts SSE `escrow.auto_refunded`, returning `{ refundedCount, refundedMinor, refundedOrderIds }`.
+- Background polling defaults to disabled (`enabled: false`) so seeded expired orders remain inspectable until explicitly reaped, and stops cleanly via Fastify's `onClose` hook.
+- Endpoints: `POST /api/v1/escrow/reap-expired` (on-demand batch sweep, wired to `Reap Expired` in `/escrow`) and `GET` / `POST /api/v1/escrow/watcher` (inspect or toggle background polling).
 
 ## Two-Tier Sybil Defense & In-Memory Zeroization
 
@@ -244,9 +281,9 @@ The attestation signature covers the exact binary layout verified on-chain by `c
 
 ## PostgreSQL 18 Row-Level Security (`cl` Schema)
 
-`apps/api/migrations/001_clearance_schema.sql` defines 11 tenant-scoped tables under schema `cl`:
+`apps/api/migrations/001_clearance_schema.sql` defines 11 core tenant-scoped tables under schema `cl`, and `apps/api/migrations/002_operational_outbox_and_lei.sql` adds operational columns (`consent_escalations.reviewer_note`, `audit_events.{actor,resource,network}`, `sub_agents.{cis8_tx_hash,cis8004_tx_hash,policy_tx_hash}`) plus 3 additional tenant-scoped tables (`corporate_lei_credentials`, `idempotency_keys`, `webhook_outbox`) for 14 RLS-protected tables in total:
 
-- `principals`, `sub_agents`, `kill_switch_events`, `domain_verifications`, `zk_compliance_receipts`, `standing_sessions`, `consent_escalations`, `escrow_orders`, `reputation_reviews`, `sponsor_ledger`, `audit_events`.
+- `principals`, `sub_agents`, `kill_switch_events`, `domain_verifications`, `zk_compliance_receipts`, `standing_sessions`, `consent_escalations`, `escrow_orders`, `reputation_reviews`, `sponsor_ledger`, `audit_events`, `corporate_lei_credentials`, `idempotency_keys`, `webhook_outbox`.
 
 Every table executes both `ENABLE ROW LEVEL SECURITY` and `FORCE ROW LEVEL SECURITY` with policy `<table_name>_tenant_isolation`:
 
@@ -300,6 +337,7 @@ Each `Article12Dossier` (`schemaVersion: "CLEARANCE-EU-AI-ACT-ART12-V1"`) contai
   - `POST /api/v1/compliance/export` — Returns `{ bundle, pdfBase64, pdfByteLength }`.
   - `GET /api/v1/compliance/export.pdf` — Binary `application/pdf` attachment download.
   - `POST /api/v1/compliance/verify` — Recomputes canonical SHA-256 and checks the Ed25519 signature via `verifySignedDossier`.
+  - `GET /api/v1/webhooks/outbox` — Returns transactional `WebhookOutboxRecord` receipts (`payloadSha256: sha256Hex(canonicalizeJson(payload))`, `deliveryStatus`, `deliveredCount`) emitted alongside every `ctx.logAudit` write and surfaced in `/compliance`.
 
 ### Judicial Privacy Guardian Escalation Quorum
 

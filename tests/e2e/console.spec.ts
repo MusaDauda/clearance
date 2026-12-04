@@ -222,6 +222,37 @@ test('opens and closes emergency kill switch dialog, sub-agent policy drawer, an
   await expect(page.getByText(/Co-signed & settled Order #/)).toBeVisible();
 });
 
+test('delegates a cross-chain sub-agent with a signed CIS-8 keypair on command center', async ({
+  page,
+}) => {
+  await page.goto('/command', { waitUntil: 'domcontentloaded' });
+  await expect(page.getByText('Slash-Command Swarm Composer')).toBeVisible();
+
+  await page.getByRole('button', { name: /\+\s*Delegate Sub-Agent/i }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  await expect(
+    dialog.getByRole('heading', { name: 'Delegate Cross-Chain Sub-Agent' }),
+  ).toBeVisible();
+
+  const handleInput = dialog.locator('#delegate-handle');
+  await handleInput.fill('sub-agent-base-e2e');
+
+  const generateButton = dialog.getByRole('button', { name: 'Generate Key' });
+  await expect(generateButton).toBeVisible();
+  await generateButton.click();
+
+  await expect(dialog.getByText('Signed CIS-8/v1/canonical')).toBeVisible();
+  await expect(dialog.getByText('1. CIS-8 External Key')).toBeVisible();
+
+  const submitButton = dialog.getByRole('button', { name: /Delegate Sub-Agent/i });
+  await expect(submitButton).toBeEnabled();
+  await submitButton.click();
+
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText('@sub-agent-base-e2e').first()).toBeVisible();
+});
+
 test('executes live red-team attack and reports blocked zero-loss trace', async ({ page }) => {
   await page.goto('/red-team', { waitUntil: 'domcontentloaded' });
   await expect(page.getByText('Diagnostic Firewall Trace')).toBeVisible();
