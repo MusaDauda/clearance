@@ -10,3 +10,5 @@ export * from './sponsor/service.js';
 export * from './escrow/lock-provider.js';
 export * from './reputation/nullifier.js';
 export * from './compliance/dossier.js';
+export * from './lei/issuer.js';
+export * from './agent/client.js';

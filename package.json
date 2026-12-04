@@ -10,6 +10,7 @@
   "scripts": {
     "dev:api": "pnpm --filter @clearance/api dev",
     "dev:web": "pnpm --filter @clearance/web dev",
+    "demo:agent": "tsx scripts/run-agent-demo.ts",
     "build": "pnpm -r --workspace-concurrency=1 build",
     "typecheck": "pnpm -r typecheck",
     "test": "vitest run",
