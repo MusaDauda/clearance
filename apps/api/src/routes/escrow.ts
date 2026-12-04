@@ -41,6 +41,28 @@ export async function registerEscrowRoutes(app: FastifyInstance, ctx: ApiContext
     },
   );
 
+  app.post<{ Body: { principalAccount?: string } }>(
+    '/api/v1/escrow/reap-expired',
+    async (req) => {
+      const principalFilter = req.body?.principalAccount?.trim() || undefined;
+      return ctx.slaWatcher.reapExpired(principalFilter);
+    },
+  );
+
+  app.get('/api/v1/escrow/watcher', async () => {
+    return ctx.slaWatcher.getStatus();
+  });
+
+  app.post<{ Body: { enabled: boolean; intervalMs?: number } }>(
+    '/api/v1/escrow/watcher',
+    async (req) => {
+      return ctx.slaWatcher.configure({
+        enabled: Boolean(req.body?.enabled),
+        intervalMs: req.body?.intervalMs,
+      });
+    },
+  );
+
   app.post<{
     Body: {
       principalAccount?: string;

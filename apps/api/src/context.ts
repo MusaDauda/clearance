@@ -3,6 +3,7 @@ import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import {
   AgentRegistryClient,
   buildAgentCard,
+  canonicalizeJson,
   Cis2EscrowRail,
   ConsentRouter,
   DeterministicChainSimulator,
@@ -21,7 +22,14 @@ import {
   type ManagedEscrowRecord,
 } from '@clearance/sdk';
 import type { AppConfig } from './config.js';
-import { InMemoryStore, PostgresMirror, type AuditEventRecord } from './db/store.js';
+import {
+  InMemoryStore,
+  PostgresMirror,
+  type AuditEventRecord,
+  type WebhookOutboxRecord,
+} from './db/store.js';
+import { issueSignedCorporateLeiVc } from './routes/lei.js';
+import { SlaWatcher } from './services/sla-watcher.js';
 
 export interface Ed25519KeyMaterial {
   readonly publicKeyHex: string;
@@ -74,6 +82,7 @@ export interface ApiContext {
   readonly lockProvider: LockProvider;
   readonly nullifierService: NullifierService;
   readonly dossierExporter: DossierExporter;
+  readonly slaWatcher: SlaWatcher;
   readonly merchants: Map<string, MerchantFixture>;
   readonly keys: {
     readonly sponsor: Ed25519KeyMaterial;
@@ -169,7 +178,56 @@ export function createApiContext(config: AppConfig): ApiContext {
 
   const merchants = new Map<string, MerchantFixture>();
 
+  const emitSse = (type: string, data: Record<string, unknown>) => {
+    const evt: SseEvent = { type, timestamp: new Date().toISOString(), data };
+    events.emit('event', evt);
+  };
+
+  const logAudit = (entry: Omit<AuditEventRecord, 'eventId' | 'createdAtIso'>): AuditEventRecord => {
+    const inferredResource =
+      entry.resource ??
+      (entry.category === 'ESCROW'
+        ? `contract:${config.contracts.escrow},0`
+        : entry.category === 'REPUTATION'
+          ? `contract:${config.contracts.reputation},0`
+          : entry.category === 'DOMAIN'
+            ? String(entry.payload.merchantHost ?? 'domain-manifest')
+            : `contract:${config.contracts.swarmRegistry},0`);
+    const full: AuditEventRecord = {
+      ...entry,
+      actor: entry.actor ?? entry.principalAccount,
+      resource: inferredResource,
+      network: entry.network ?? `concordium:${config.network}`,
+      eventId: `evt_${randomUUID().slice(0, 10)}`,
+      createdAtIso: new Date().toISOString(),
+    };
+    const outboxEntry: WebhookOutboxRecord = {
+      outboxId: `out_${full.eventId.replace(/^evt_/, '')}`,
+      principalAccount: full.principalAccount,
+      eventType: full.category,
+      deliveryStatus: 'DELIVERED',
+      payloadSha256: sha256Hex(canonicalizeJson(entry.payload)),
+      summary: full.summary,
+      createdAtIso: full.createdAtIso,
+    };
+    store.recordAudit(full);
+    store.recordOutbox(outboxEntry);
+    if (pgMirror) {
+      void pgMirror.appendAuditEvent(full, outboxEntry);
+    }
+    return full;
+  };
+
+  const slaWatcher = new SlaWatcher({
+    store,
+    lockProvider,
+    simulator,
+    logAudit,
+    emitSse,
+  });
+
   const seed = () => {
+    slaWatcher.resetStats();
     store.principals.clear();
     store.subAgents.clear();
     store.sessions.clear();
@@ -182,6 +240,8 @@ export function createApiContext(config: AppConfig): ApiContext {
     store.blockedSybilByBadge.clear();
     store.auditEvents.length = 0;
     store.handshakes.length = 0;
+    store.leiCredentials.clear();
+    store.webhookOutbox.length = 0;
     store.nextOrderId = 4100;
     merchants.clear();
 
@@ -373,6 +433,9 @@ export function createApiContext(config: AppConfig): ApiContext {
       status: 'Active',
       swarmEpoch: 1,
       expiresAtIso: expiryIso,
+      cis8TxHash: sha256Hex('seed-cis8-sub-agent-base-01'),
+      cis8004TxHash: sha256Hex('seed-cis8004-sub-agent-base-01'),
+      policyTxHash: sha256Hex('seed-reg-base-01'),
     });
 
     store.subAgents.set('sub-agent-sol-02', {
@@ -395,6 +458,9 @@ export function createApiContext(config: AppConfig): ApiContext {
       status: 'Active',
       swarmEpoch: 1,
       expiresAtIso: expiryIso,
+      cis8TxHash: sha256Hex('seed-cis8-sub-agent-sol-02'),
+      cis8004TxHash: sha256Hex('seed-cis8004-sub-agent-sol-02'),
+      policyTxHash: sha256Hex('seed-reg-sol-02'),
     });
 
     store.subAgents.set('sub-agent-nordic-01', {
@@ -417,6 +483,9 @@ export function createApiContext(config: AppConfig): ApiContext {
       status: 'Active',
       swarmEpoch: 1,
       expiresAtIso: expiryIso,
+      cis8TxHash: sha256Hex('seed-cis8-sub-agent-nordic-01'),
+      cis8004TxHash: sha256Hex('seed-cis8004-sub-agent-nordic-01'),
+      policyTxHash: sha256Hex('seed-reg-nordic-01'),
     });
 
     const predicates = [
@@ -522,6 +591,26 @@ export function createApiContext(config: AppConfig): ApiContext {
 
     store.blockedSybilByBadge.set(`${config.contracts.cis8004}:0:104`, 0);
 
+    const seededLeiVc = issueSignedCorporateLeiVc({
+      principalAccount: DEFAULT_PRINCIPAL_ACCOUNT,
+      corporateLei: '5493001KJTIIGC8Y1R12',
+      entityName: 'Acme Quantitative Capital Ltd',
+      jurisdiction: 'GB',
+      network: config.network,
+      maxAutoSpendMinor: config.defaultAutoSpendCapMinor,
+      issuerPrivateKeyPem: keys.dossier.privateKeyPem,
+      issuerPublicKeyHex: keys.dossier.publicKeyHex,
+      credentialId: 'urn:uuid:5493001k-0000-4000-8000-acmecapital01',
+      issuedAt: new Date(now.getTime() - 360_000),
+    });
+    store.leiCredentials.set(DEFAULT_PRINCIPAL_ACCOUNT, seededLeiVc);
+
+    const seedAudit01Payload = {
+      agentId: 'sub-agent-base-01',
+      perTxCapMinor: 50_000_000,
+      dailyCapMinor: 200_000_000,
+    };
+    const seedAudit01Iso = new Date(now.getTime() - 300_000).toISOString();
     store.recordAudit({
       eventId: 'evt_seed_01',
       principalAccount: DEFAULT_PRINCIPAL_ACCOUNT,
@@ -531,9 +620,25 @@ export function createApiContext(config: AppConfig): ApiContext {
       actor: DEFAULT_PRINCIPAL_ACCOUNT,
       resource: `contract:${config.contracts.swarmRegistry},0`,
       network: `concordium:${config.network}`,
-      payload: { agentId: 'sub-agent-base-01', perTxCapMinor: 50_000_000, dailyCapMinor: 200_000_000 },
-      createdAtIso: new Date(now.getTime() - 300_000).toISOString(),
+      payload: seedAudit01Payload,
+      createdAtIso: seedAudit01Iso,
     });
+    store.recordOutbox({
+      outboxId: 'out_seed_01',
+      principalAccount: DEFAULT_PRINCIPAL_ACCOUNT,
+      eventType: 'DELEGATION',
+      deliveryStatus: 'DELIVERED',
+      payloadSha256: sha256Hex(canonicalizeJson(seedAudit01Payload)),
+      summary: 'Registered @sub-agent-base-01 (Base secp256k1) with €50.00 auto-spend cap',
+      createdAtIso: seedAudit01Iso,
+    });
+
+    const seedAudit02Payload = {
+      orderId: 4091,
+      amountMinor: 25_000_000,
+      payloadSha256: settledSha,
+    };
+    const seedAudit02Iso = new Date(now.getTime() - 114_000).toISOString();
     store.recordAudit({
       eventId: 'evt_seed_02',
       principalAccount: DEFAULT_PRINCIPAL_ACCOUNT,
@@ -543,8 +648,17 @@ export function createApiContext(config: AppConfig): ApiContext {
       actor: '@sub-agent-base-01',
       resource: `contract:${config.contracts.escrow},0#4091`,
       network: `concordium:${config.network}`,
-      payload: { orderId: 4091, amountMinor: 25_000_000, payloadSha256: settledSha },
-      createdAtIso: new Date(now.getTime() - 114_000).toISOString(),
+      payload: seedAudit02Payload,
+      createdAtIso: seedAudit02Iso,
+    });
+    store.recordOutbox({
+      outboxId: 'out_seed_02',
+      principalAccount: DEFAULT_PRINCIPAL_ACCOUNT,
+      eventType: 'ESCROW',
+      deliveryStatus: 'DELIVERED',
+      payloadSha256: sha256Hex(canonicalizeJson(seedAudit02Payload)),
+      summary: 'Settled Order #4091 (€25.00 tEURQ) to acme-data.io after on-chain SHA-256 reveal',
+      createdAtIso: seedAudit02Iso,
     });
 
     store.handshakes.push({
@@ -593,36 +707,6 @@ export function createApiContext(config: AppConfig): ApiContext {
 
   seed();
 
-  const emitSse = (type: string, data: Record<string, unknown>) => {
-    const evt: SseEvent = { type, timestamp: new Date().toISOString(), data };
-    events.emit('event', evt);
-  };
-
-  const logAudit = (entry: Omit<AuditEventRecord, 'eventId' | 'createdAtIso'>): AuditEventRecord => {
-    const inferredResource =
-      entry.resource ??
-      (entry.category === 'ESCROW'
-        ? `contract:${config.contracts.escrow},0`
-        : entry.category === 'REPUTATION'
-          ? `contract:${config.contracts.reputation},0`
-          : entry.category === 'DOMAIN'
-            ? String(entry.payload.merchantHost ?? 'domain-manifest')
-            : `contract:${config.contracts.swarmRegistry},0`);
-    const full: AuditEventRecord = {
-      ...entry,
-      actor: entry.actor ?? entry.principalAccount,
-      resource: inferredResource,
-      network: entry.network ?? `concordium:${config.network}`,
-      eventId: `evt_${randomUUID().slice(0, 10)}`,
-      createdAtIso: new Date().toISOString(),
-    };
-    store.recordAudit(full);
-    if (pgMirror) {
-      void pgMirror.appendAuditEvent(full);
-    }
-    return full;
-  };
-
   return {
     config,
     store,
@@ -636,6 +720,7 @@ export function createApiContext(config: AppConfig): ApiContext {
     lockProvider,
     nullifierService,
     dossierExporter,
+    slaWatcher,
     merchants,
     keys,
     events,

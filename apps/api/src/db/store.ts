@@ -48,6 +48,9 @@ export interface SubAgentRecord {
   swarmEpoch: number;
   expiresAtIso: string;
   revocationReason?: string;
+  cis8TxHash?: string;
+  cis8004TxHash?: string;
+  policyTxHash?: string;
 }
 
 export interface ConsentEscalationRecord {
@@ -130,6 +133,57 @@ export interface HandshakeTraceRecord {
   createdAtIso: string;
 }
 
+export interface CorporateLeiVcCore {
+  '@context': readonly ['https://www.w3.org/2018/credentials/v1'];
+  id: string;
+  type: readonly ['VerifiableCredential', 'CorporateLeiCredential'];
+  issuer: string;
+  issuanceDate: string;
+  expirationDate: string;
+  credentialSubject: {
+    id: string;
+    principalAccount: string;
+    corporateLei: string;
+    entityName: string;
+    jurisdiction: string;
+    maxAutoSpendMinor: number;
+  };
+}
+
+export interface CorporateLeiVcRecord {
+  credentialId: string;
+  principalAccount: string;
+  corporateLei: string;
+  entityName: string;
+  jurisdiction: string;
+  issuedAtIso: string;
+  expiresAtIso: string;
+  payloadSha256: string;
+  signatureHex: string;
+  issuerPublicKeyHex: string;
+  verifiableCredential: CorporateLeiVcCore & {
+    proof: {
+      type: 'Ed25519Signature2020';
+      created: string;
+      verificationMethod: string;
+      proofPurpose: 'assertionMethod';
+      payloadSha256Hex: string;
+      ed25519SignatureHex: string;
+      issuerPublicKeyHex: string;
+    };
+  };
+}
+
+export interface WebhookOutboxRecord {
+  outboxId: string;
+  principalAccount: string;
+  eventType: string;
+  deliveryStatus: 'DELIVERED' | 'PENDING';
+  payloadSha256: string;
+  summary: string;
+  createdAtIso: string;
+}
+
 export class InMemoryStore {
   public readonly principals = new Map<string, PrincipalRecord>();
   public readonly subAgents = new Map<string, SubAgentRecord>();
@@ -143,6 +197,8 @@ export class InMemoryStore {
   public readonly blockedSybilByBadge = new Map<string, number>();
   public readonly auditEvents: AuditEventRecord[] = [];
   public readonly handshakes: HandshakeTraceRecord[] = [];
+  public readonly leiCredentials = new Map<string, CorporateLeiVcRecord>();
+  public readonly webhookOutbox: WebhookOutboxRecord[] = [];
   public nextOrderId = 4100;
 
   allocateOrderId(): number {
@@ -174,6 +230,16 @@ export class InMemoryStore {
   recordAudit(event: AuditEventRecord): void {
     this.auditEvents.unshift(event);
   }
+
+  getWebhookOutbox(principalAccount: string): WebhookOutboxRecord[] {
+    return this.webhookOutbox
+      .filter((item) => item.principalAccount === principalAccount)
+      .sort((a, b) => Date.parse(b.createdAtIso) - Date.parse(a.createdAtIso));
+  }
+
+  recordOutbox(entry: WebhookOutboxRecord): void {
+    this.webhookOutbox.unshift(entry);
+  }
 }
 
 /**
@@ -196,7 +262,7 @@ export class PostgresMirror {
     }
   }
 
-  async appendAuditEvent(event: AuditEventRecord): Promise<void> {
+  async appendAuditEvent(event: AuditEventRecord, outbox?: WebhookOutboxRecord): Promise<void> {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
@@ -217,6 +283,24 @@ export class PostgresMirror {
           event.createdAtIso,
         ],
       );
+      if (outbox) {
+        await client.query(
+          `INSERT INTO cl.webhook_outbox (outbox_id, principal_account, event_type, delivery_status, payload_sha256, summary, payload, created_at, delivered_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9)
+           ON CONFLICT (outbox_id) DO NOTHING`,
+          [
+            outbox.outboxId,
+            outbox.principalAccount,
+            outbox.eventType,
+            outbox.deliveryStatus,
+            outbox.payloadSha256,
+            outbox.summary,
+            JSON.stringify(event.payload),
+            outbox.createdAtIso,
+            outbox.deliveryStatus === 'DELIVERED' ? outbox.createdAtIso : null,
+          ],
+        );
+      }
       await client.query('COMMIT');
     } catch {
       await client.query('ROLLBACK').catch(() => undefined);

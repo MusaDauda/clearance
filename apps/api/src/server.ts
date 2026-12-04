@@ -14,6 +14,7 @@ import { registerEscrowRoutes } from './routes/escrow.js';
 import { registerReputationRoutes } from './routes/reputation.js';
 import { registerComplianceRoutes } from './routes/compliance.js';
 import { registerRedTeamRoutes } from './routes/red-team.js';
+import { registerLeiRoutes } from './routes/lei.js';
 
 export interface BuiltServer {
   readonly app: FastifyInstance;
@@ -56,8 +57,10 @@ export async function buildServer(configOverride?: Partial<AppConfig>): Promise<
   await registerReputationRoutes(app, ctx);
   await registerComplianceRoutes(app, ctx);
   await registerRedTeamRoutes(app, ctx);
+  await registerLeiRoutes(app, ctx);
 
   app.addHook('onClose', async () => {
+    ctx.slaWatcher.stop();
     if (ctx.pgMirror) {
       await ctx.pgMirror.close();
     }

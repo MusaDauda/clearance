@@ -1,13 +1,57 @@
-import { randomUUID } from 'node:crypto';
+import { createECDH, ECDH, generateKeyPairSync, randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import {
   buildAgentCard,
   buildCis8CanonicalPayload,
   CIS8_DOMAIN_TAG,
+  sha256Hex,
+  signCis8WithEvmKey,
+  signCis8WithSolanaKey,
   TransactionExpiryWindow,
+  verifyCis8EvmSignature,
+  verifyCis8SolanaSignature,
   type ChainType,
 } from '@clearance/sdk';
 import type { ApiContext } from '../context.js';
+
+async function verifyCis8ExternalSignature(params: {
+  chainType: ChainType;
+  publicKeyHex: string;
+  signatureHex: string;
+  payload: Uint8Array;
+}): Promise<{ valid: boolean; derivedAddress: string }> {
+  try {
+    const cleanSig = params.signatureHex.replace(/^0x/i, '');
+    if (params.chainType === 'solana-ed25519') {
+      if (!/^[0-9a-f]{128}$/i.test(cleanSig)) {
+        return { valid: false, derivedAddress: '' };
+      }
+      return verifyCis8SolanaSignature({
+        payload: params.payload,
+        publicKeyHex: params.publicKeyHex,
+        signatureHex: cleanSig,
+      });
+    }
+
+    if (params.publicKeyHex.length !== 66 || !/^[0-9a-f]{130}$/i.test(cleanSig)) {
+      return { valid: false, derivedAddress: '' };
+    }
+    const uncompressedHex = ECDH.convertKey(
+      params.publicKeyHex,
+      'secp256k1',
+      'hex',
+      'hex',
+      'uncompressed',
+    );
+    return await verifyCis8EvmSignature({
+      payload: params.payload,
+      signatureHex: `0x${cleanSig}`,
+      publicKeyUncompressedHex: `0x${uncompressedHex}`,
+    });
+  } catch {
+    return { valid: false, derivedAddress: '' };
+  }
+}
 
 export async function registerSwarmRoutes(app: FastifyInstance, ctx: ApiContext): Promise<void> {
   app.post<{
@@ -35,6 +79,59 @@ export async function registerSwarmRoutes(app: FastifyInstance, ctx: ApiContext)
     };
   });
 
+  app.post<{
+    Body: {
+      principalAccount?: string;
+      chainType: 'evm-secp256k1' | 'solana-ed25519';
+      chainNamespace?: string;
+    };
+  }>('/api/v1/swarm/cis8/sign-demo', async (req) => {
+    const principalAccount = ctx.getPrincipalOrDefault(req.body?.principalAccount);
+    const chainType: ChainType =
+      req.body?.chainType === 'solana-ed25519' ? 'solana-ed25519' : 'evm-secp256k1';
+    const namespace =
+      req.body?.chainNamespace?.trim() ||
+      (chainType === 'solana-ed25519' ? 'solana:devnet' : 'eip155:8453');
+    const cis8Contract = { index: ctx.config.contracts.cis8, subindex: 0n };
+
+    if (chainType === 'solana-ed25519') {
+      const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+      const seed = (privateKey.export({ type: 'pkcs8', format: 'der' }) as Buffer).subarray(-32);
+      const pub = (publicKey.export({ type: 'spki', format: 'der' }) as Buffer).subarray(-32);
+      const secretKey64 = new Uint8Array(Buffer.concat([seed, pub]));
+      const signed = signCis8WithSolanaKey(secretKey64, {
+        principalAccount,
+        namespace,
+        cis8Contract,
+        genesisHashHex: ctx.config.genesisHash,
+      });
+      return {
+        publicKeyHex: signed.publicKeyHex,
+        derivedAddress: signed.derivedAddress,
+        cis8SignatureHex: signed.signatureHex,
+        canonicalMessageHex: Buffer.from(signed.payload).toString('hex'),
+        domainTag: CIS8_DOMAIN_TAG,
+      };
+    }
+
+    const ecdh = createECDH('secp256k1');
+    ecdh.generateKeys();
+    const privateKeyHex = `0x${ecdh.getPrivateKey('hex').padStart(64, '0')}` as `0x${string}`;
+    const signed = await signCis8WithEvmKey(privateKeyHex, {
+      principalAccount,
+      namespace,
+      cis8Contract,
+      genesisHashHex: ctx.config.genesisHash,
+    });
+    return {
+      publicKeyHex: signed.publicKeyCompressedHex,
+      derivedAddress: signed.derivedAddress,
+      cis8SignatureHex: signed.signatureHex,
+      canonicalMessageHex: Buffer.from(signed.payload).toString('hex'),
+      domainTag: CIS8_DOMAIN_TAG,
+    };
+  });
+
   app.get<{ Querystring: { principal?: string } }>('/api/v1/swarm/topology', async (req) => {
     const account = ctx.getPrincipalOrDefault(req.query.principal);
     const principal = ctx.store.principals.get(account)!;
@@ -59,6 +156,7 @@ export async function registerSwarmRoutes(app: FastifyInstance, ctx: ApiContext)
       chainNamespace?: string;
       publicKeyHex: string;
       derivedAddress?: string;
+      cis8SignatureHex?: string;
       perTxCapMinor?: number;
       dailyCapMinor?: number;
       allowedCategories?: number;
@@ -111,10 +209,39 @@ export async function registerSwarmRoutes(app: FastifyInstance, ctx: ApiContext)
     const badgeNum = 300 + ctx.store.subAgents.size;
     const badgeId = `${ctx.config.contracts.cis8004}:0:${badgeNum}`;
     const namespace =
-      req.body.chainNamespace ??
+      req.body.chainNamespace?.trim() ||
       (req.body.chainType === 'solana-ed25519' ? 'solana:devnet' : 'eip155:8453');
     const keyType =
       req.body.chainType === 'solana-ed25519' ? 'ed25519' : 'secp256k1-compressed';
+
+    let verifiedDerivedAddress: string | undefined;
+    const providedSignature = req.body.cis8SignatureHex?.trim();
+    if (providedSignature) {
+      const canonicalPayload = buildCis8CanonicalPayload({
+        principalAccount: account,
+        namespace,
+        keyType,
+        publicKeyHex: cleanKey,
+        cis8Contract: { index: ctx.config.contracts.cis8, subindex: 0n },
+        genesisHashHex: ctx.config.genesisHash,
+      });
+      const verification = await verifyCis8ExternalSignature({
+        chainType: req.body.chainType,
+        publicKeyHex: cleanKey,
+        signatureHex: providedSignature,
+        payload: canonicalPayload,
+      });
+      if (!verification.valid) {
+        return reply.status(403).send({
+          code: 'INVALID_CIS8_SIGNATURE',
+          message: 'Cross-chain CIS-8 ownership signature verification failed',
+          status: 403,
+        });
+      }
+      if (verification.derivedAddress) {
+        verifiedDerivedAddress = verification.derivedAddress;
+      }
+    }
 
     const { metadataHashHex } = buildAgentCard({
       name: slug,
@@ -145,6 +272,14 @@ export async function registerSwarmRoutes(app: FastifyInstance, ctx: ApiContext)
       energy: 24_000n,
     });
 
+    const cis8TxHash = sha256Hex(
+      `cis8:${account}:${namespace}:${cleanKey}:${sponsored.nonce.toString()}`,
+    );
+    const cis8004TxHash = sha256Hex(
+      `cis8004:${badgeId}:${metadataHashHex}:${sponsored.nonce.toString()}`,
+    );
+    const policyTxHash = sponsored.transactionHash;
+
     const record = {
       agentId: slug,
       principalAccount: account,
@@ -156,6 +291,7 @@ export async function registerSwarmRoutes(app: FastifyInstance, ctx: ApiContext)
       publicKeyHex: cleanKey,
       derivedAddress:
         req.body.derivedAddress ??
+        verifiedDerivedAddress ??
         (req.body.chainType === 'evm-secp256k1'
           ? `0x${cleanKey.slice(-40)}`
           : cleanKey.slice(0, 44)),
@@ -169,6 +305,9 @@ export async function registerSwarmRoutes(app: FastifyInstance, ctx: ApiContext)
       status: 'Active' as const,
       swarmEpoch: principal.swarmEpoch,
       expiresAtIso: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+      cis8TxHash,
+      cis8004TxHash,
+      policyTxHash,
     };
     ctx.store.subAgents.set(slug, record);
 
@@ -192,10 +331,24 @@ export async function registerSwarmRoutes(app: FastifyInstance, ctx: ApiContext)
       category: 'DELEGATION',
       summary: `Registered ${record.handle} (${namespace}) with €${(perTxCapMinor / 1_000_000).toFixed(2)} auto-spend cap`,
       txHash: sponsored.transactionHash,
-      payload: { agentId: slug, badgeId, metadataHashHex },
+      payload: {
+        agentId: slug,
+        badgeId,
+        metadataHashHex,
+        cis8TxHash,
+        cis8004TxHash,
+        policyTxHash,
+      },
     });
 
-    return reply.status(201).send({ agent: record, sessionReceipt: ses, txHash: sponsored.transactionHash });
+    return reply.status(201).send({
+      agent: record,
+      sessionReceipt: ses,
+      txHash: sponsored.transactionHash,
+      cis8TxHash,
+      cis8004TxHash,
+      policyTxHash,
+    });
   });
 
   app.post<{
