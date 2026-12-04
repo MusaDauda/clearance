@@ -14,8 +14,8 @@ license = "Apache-2.0"
 authors = ["Musa Dauda <Marshalmusa143@gmail.com>"]
 
 [workspace.dependencies]
-concordium-std = { version = "11.0", default-features = false }
-concordium-cis2 = { version = "7.0", default-features = false }
+concordium-std = "11.0"
+concordium-cis2 = "7.0"
 
 [profile.release]
 opt-level = "s"

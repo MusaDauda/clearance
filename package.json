@@ -19,7 +19,8 @@
     "test:security": "vitest run tests/security",
     "test:e2e": "playwright test",
     "contracts:test": "cargo test --workspace",
-    "contracts:wasm": "cargo build --workspace --target wasm32-unknown-unknown --release --no-default-features"
+    "contracts:check": "cargo check --workspace --tests",
+    "contracts:wasm": "cargo build --workspace --target wasm32-unknown-unknown --release"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.10.2",
