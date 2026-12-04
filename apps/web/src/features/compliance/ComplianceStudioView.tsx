@@ -1,19 +1,29 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Check,
   CheckCircle2,
+  ChevronRight,
+  Clock,
+  Copy,
   Download,
   FileJson,
+  FileText,
+  Globe,
   Scale,
+  Search,
   ShieldAlert,
   ShieldCheck,
+  UserCheck,
+  X,
 } from 'lucide-react';
 import { api, type AuditEventItem } from '@/lib/api';
-import { shortHash } from '@/lib/utils';
-import { Badge } from '@/components/ui/badge';
+import { cn, shortHash } from '@/lib/utils';
+import { Badge, type BadgeProps } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   Card,
   CardDescription,
+  CardFooter,
   CardHeader,
   CardPanel,
   CardTitle,
@@ -31,7 +41,18 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog';
+import {
+  Drawer,
+  DrawerClose,
+  DrawerDescription,
+  DrawerFooter,
+  DrawerHeader,
+  DrawerPanel,
+  DrawerPopup,
+  DrawerTitle,
+} from '@/components/ui/drawer';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/feedback';
+import { Input } from '@/components/ui/field';
 import {
   Table,
   TableBody,
@@ -41,7 +62,64 @@ import {
   TableRow,
 } from '@/components/ui/table';
 
-const CATEGORIES = ['ALL', 'ONBOARDING', 'DELEGATION', 'DOMAIN', 'CONSENT', 'ESCROW', 'REPUTATION', 'RED_TEAM', 'KILL_SWITCH'] as const;
+const CATEGORIES = [
+  'ALL',
+  'ONBOARDING',
+  'DELEGATION',
+  'DOMAIN',
+  'CONSENT',
+  'ESCROW',
+  'REPUTATION',
+  'RED_TEAM',
+  'KILL_SWITCH',
+] as const;
+
+function categoryBadgeVariant(category: string): NonNullable<BadgeProps['variant']> {
+  switch (category) {
+    case 'KILL_SWITCH':
+    case 'RED_TEAM':
+      return 'destructive';
+    case 'ESCROW':
+      return 'success';
+    case 'CONSENT':
+      return 'warning';
+    case 'DELEGATION':
+    case 'ONBOARDING':
+    case 'DOMAIN':
+      return 'info';
+    default:
+      return 'outline';
+  }
+}
+
+function formatTimestamps(iso: string): { local: string; utc: string; iso: string } {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) {
+    return { local: iso, utc: iso, iso };
+  }
+  return {
+    local: date.toLocaleString(undefined, {
+      year: 'numeric',
+      month: 'short',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    }),
+    utc: date.toUTCString(),
+    iso,
+  };
+}
+
+function formatRowTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return date.toLocaleTimeString(undefined, {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+}
 
 export function ComplianceStudioView({
   principalAccount,
@@ -64,6 +142,43 @@ export function ComplianceStudioView({
     detail: string;
   } | null>(null);
   const [guardianOpen, setGuardianOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedEvent, setSelectedEvent] = useState<AuditEventItem | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  const filteredEvents = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    if (!query) return events;
+    return events.filter((evt) => {
+      if (evt.eventId.toLowerCase().includes(query)) return true;
+      if (evt.summary.toLowerCase().includes(query)) return true;
+      if (evt.category.toLowerCase().includes(query)) return true;
+      if (evt.txHash && evt.txHash.toLowerCase().includes(query)) return true;
+      return false;
+    });
+  }, [events, searchQuery]);
+
+  async function copyText(key: string, text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => setCopiedKey(null), 1800);
+    } catch {
+      setCopiedKey(null);
+    }
+  }
 
   async function handleExportJson() {
     if (!principalAccount) return;
@@ -79,7 +194,7 @@ export function ComplianceStudioView({
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `clearance-article12-dossier.json`;
+        a.download = 'clearance-article12-dossier.json';
         a.click();
         URL.revokeObjectURL(url);
         setVerifyNotice({
@@ -88,6 +203,12 @@ export function ComplianceStudioView({
           detail: `Ed25519 + RFC 8785 canonical bundle ready for offline verification (PDF size: ${res.data.pdfByteLength.toLocaleString()} bytes).`,
         });
       }
+    } catch (err) {
+      setVerifyNotice({
+        variant: 'error',
+        title: 'Dossier export failed',
+        detail: err instanceof Error ? err.message : 'Unable to export signed dossier bundle.',
+      });
     } finally {
       setBusy(null);
     }
@@ -124,9 +245,17 @@ export function ComplianceStudioView({
         setVerifyNotice({
           variant: 'error',
           title: 'Tampering detected — signature mismatch',
-          detail: res.data.reason ?? `Recomputed digest ${shortHash(res.data.recomputedSha256Hex, 16, 12)} failed verification.`,
+          detail:
+            res.data.reason ??
+            `Recomputed digest ${shortHash(res.data.recomputedSha256Hex, 16, 12)} failed verification.`,
         });
       }
+    } catch (err) {
+      setVerifyNotice({
+        variant: 'error',
+        title: 'Signature verification request failed',
+        detail: err instanceof Error ? err.message : 'Unable to verify dossier signature.',
+      });
     } finally {
       setBusy(null);
     }
@@ -136,16 +265,23 @@ export function ComplianceStudioView({
     principalAccount ? `?principal=${encodeURIComponent(principalAccount)}` : ''
   }`;
 
+  const selectedPrincipal = selectedEvent?.principalAccount || principalAccount;
+  const selectedTimestamps = selectedEvent ? formatTimestamps(selectedEvent.createdAtIso) : null;
+  const selectedPayloadJson = selectedEvent
+    ? JSON.stringify(selectedEvent.payload, null, 2)
+    : '';
+
   return (
     <div className="space-y-5">
-      <div className="grid gap-4 lg:grid-cols-3">
-        <Card className="lg:col-span-2">
+      <div className="grid gap-4 lg:grid-cols-12">
+        <Card className="flex flex-col lg:col-span-8">
           <CardHeader>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <CardTitle>EU AI Act Article 12 Regulator Dossier</CardTitle>
+            <div className="flex flex-wrap items-start justify-between gap-2.5">
+              <div className="space-y-1">
+                <CardTitle className="text-[15px]">EU AI Act Article 12 Regulator Dossier</CardTitle>
                 <CardDescription>
-                  Canonical RFC 8785 JSON and PDF evidence packets signed with Ed25519. Zero raw PII leaves Concordium identity credentials.
+                  Canonical RFC 8785 JSON and PDF evidence packets signed with Ed25519. Zero raw PII
+                  leaves Concordium identity credentials.
                 </CardDescription>
               </div>
               <Badge variant="success" className="font-mono-tabular">
@@ -153,15 +289,59 @@ export function ComplianceStudioView({
               </Badge>
             </div>
           </CardHeader>
-          <CardPanel className="flex flex-wrap items-center gap-2">
-            <Button size="sm" loading={busy === 'export'} onClick={() => void handleExportJson()}>
+
+          <CardPanel className="grid flex-1 gap-3 sm:grid-cols-3">
+            <div className="rounded-lg border border-border/80 bg-muted/25 px-3.5 py-2.5">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                Signed Format
+              </div>
+              <div className="mt-1 font-mono-tabular text-xs font-semibold text-foreground">
+                Ed25519 · RFC 8785
+              </div>
+              <div className="mt-0.5 text-[11px] text-muted-foreground">
+                Deterministic SHA-256 hash
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-border/80 bg-muted/25 px-3.5 py-2.5">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                Timeline Records
+              </div>
+              <div className="mt-1 font-mono-tabular text-xs font-semibold text-foreground">
+                {events.length} event{events.length === 1 ? '' : 's'}
+              </div>
+              <div className="mt-0.5 font-mono-tabular text-[11px] text-muted-foreground">
+                Scope: {category}
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-border/80 bg-muted/25 px-3.5 py-2.5">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                PII Invariant
+              </div>
+              <div className="mt-1 font-mono-tabular text-xs font-semibold text-emerald-800 dark:text-emerald-300">
+                raw_pii_stored = FALSE
+              </div>
+              <div className="mt-0.5 text-[11px] text-muted-foreground">
+                PostgreSQL CHECK constraint
+              </div>
+            </div>
+          </CardPanel>
+
+          <CardFooter className="justify-start gap-2">
+            <Button
+              size="sm"
+              loading={busy === 'export'}
+              disabled={!principalAccount || (busy !== null && busy !== 'export')}
+              onClick={() => void handleExportJson()}
+            >
               <FileJson className="h-3.5 w-3.5" aria-hidden="true" />
               Export Signed JSON
             </Button>
             <a
               href={pdfHref}
               download="clearance-article12-dossier.pdf"
-              className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-border bg-card px-3 text-xs font-medium text-foreground transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-border bg-card px-3 text-xs font-medium text-foreground shadow-2xs transition-[transform,background-color,border-color,color,opacity] duration-150 ease-[var(--ease-out)] hover:bg-accent active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background"
             >
               <Download className="h-3.5 w-3.5" aria-hidden="true" />
               Download PDF
@@ -170,6 +350,7 @@ export function ComplianceStudioView({
               size="sm"
               variant="outline"
               loading={busy === 'verify'}
+              disabled={!principalAccount || (busy !== null && busy !== 'verify')}
               onClick={() => void handleVerify(false)}
             >
               <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
@@ -179,29 +360,48 @@ export function ComplianceStudioView({
               size="sm"
               variant="destructive-outline"
               loading={busy === 'tamper'}
+              disabled={!principalAccount || (busy !== null && busy !== 'tamper')}
               onClick={() => void handleVerify(true)}
             >
               <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
               Test Tamper Detection
             </Button>
-          </CardPanel>
+          </CardFooter>
         </Card>
 
-        <Card>
+        <Card className="flex flex-col lg:col-span-4">
           <CardHeader>
-            <CardTitle className="flex items-center gap-2">
+            <CardTitle className="flex items-center gap-2 text-[15px]">
               <Scale className="h-4 w-4 text-ring" aria-hidden="true" />
               Regulatory Thresholds
             </CardTitle>
             <CardDescription>
               UK Online Safety Act penalty exposure up to{' '}
-              <strong className="text-foreground">
+              <strong className="font-semibold text-foreground">
                 £18 million or 10% of qualifying worldwide revenue
               </strong>
               .
             </CardDescription>
           </CardHeader>
-          <CardPanel>
+
+          <CardPanel className="flex-1">
+            <dl className="space-y-2 text-[11px]">
+              <div className="flex items-center justify-between gap-2">
+                <dt className="text-muted-foreground">Court Order Mandate</dt>
+                <dd className="font-mono-tabular font-medium text-foreground">2 Jurisdictions</dd>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <dt className="text-muted-foreground">Revoker Quorum</dt>
+                <dd className="font-mono-tabular font-medium text-foreground">2-of-3 Law Firms</dd>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <dt className="text-muted-foreground">Statutory Record</dt>
+                <dd className="font-mono-tabular font-medium text-foreground">Art. 12 Event Log</dd>
+              </div>
+            </dl>
+          </CardPanel>
+
+          <CardFooter>
             <Dialog open={guardianOpen} onOpenChange={setGuardianOpen}>
               <DialogTrigger render={<Button variant="outline" size="sm" className="w-full" />}>
                 Privacy Guardian Escalation Packet
@@ -210,38 +410,48 @@ export function ComplianceStudioView({
                 <DialogHeader>
                   <DialogTitle>Privacy Guardian Judicial Escalation Packet</DialogTitle>
                   <DialogDescription>
-                    Concordium Anonymity Revokers never decrypt credentials without dual-jurisdiction legal compulsion.
+                    Concordium Anonymity Revokers never decrypt credentials without dual-jurisdiction
+                    legal compulsion.
                   </DialogDescription>
                 </DialogHeader>
                 <DialogPanel className="space-y-3 text-xs">
-                  <div className="rounded-lg border border-border bg-muted/30 p-3.5 space-y-2">
-                    <div className="flex items-center justify-between">
+                  <div className="space-y-2.5 rounded-lg border border-border bg-muted/30 p-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-medium text-foreground">Quorum Threshold</span>
                       <Badge variant="info" className="font-mono-tabular">
                         2-of-3 Independent Law Firms
                       </Badge>
                     </div>
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-medium text-foreground">Court Mandate</span>
-                      <span className="font-mono-tabular text-muted-foreground">
-                        2-Jurisdiction Signed Order
+                      <span className="font-mono-tabular text-foreground">
+                        2-Jurisdiction Signed Court Order
                       </span>
                     </div>
-                    <div className="flex items-center justify-between">
-                      <span className="font-medium text-foreground">Raw PII in Clearance DB</span>
-                      <span className="font-mono-tabular text-emerald-500">
-                        FALSE (CHECK constraint)
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-medium text-foreground">Storage Constraint</span>
+                      <span className="font-mono-tabular font-medium text-emerald-800 dark:text-emerald-300">
+                        raw_pii_stored = FALSE (CHECK)
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2">
+                      <span className="font-medium text-foreground">UK Statutory Penalty</span>
+                      <span className="font-mono-tabular text-muted-foreground">
+                        £18 million or 10% of qualifying worldwide revenue
                       </span>
                     </div>
                   </div>
                   <p className="leading-relaxed text-muted-foreground">
-                    This packet packages only public credential registration IDs, finalized Concordium block hashes, and the Ed25519-signed Article 12 timeline for submission to authorized Anonymity Revokers.
+                    This packet exports only public credential registration IDs, finalized
+                    Concordium block hashes, and the Ed25519-signed Article 12 timeline for
+                    submission to authorized Anonymity Revokers.
                   </p>
                 </DialogPanel>
                 <DialogFooter>
                   <DialogClose render={<Button variant="ghost" size="sm" />}>Cancel</DialogClose>
                   <Button
                     size="sm"
+                    disabled={!principalAccount}
                     onClick={() => {
                       setGuardianOpen(false);
                       void handleExportJson();
@@ -253,85 +463,198 @@ export function ComplianceStudioView({
                 </DialogFooter>
               </DialogPopup>
             </Dialog>
-          </CardPanel>
+          </CardFooter>
         </Card>
       </div>
 
       {verifyNotice && (
-        <Alert variant={verifyNotice.variant}>
-          <AlertTitle>{verifyNotice.title}</AlertTitle>
-          <AlertDescription className="font-mono-tabular">{verifyNotice.detail}</AlertDescription>
+        <Alert variant={verifyNotice.variant} className="flex-row items-start justify-between gap-3">
+          <div className="space-y-1">
+            <AlertTitle className="flex items-center gap-2">
+              {verifyNotice.variant === 'success' ? (
+                <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+              ) : (
+                <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
+              )}
+              {verifyNotice.title}
+            </AlertTitle>
+            <AlertDescription className="font-mono-tabular">{verifyNotice.detail}</AlertDescription>
+          </div>
+          <button
+            type="button"
+            aria-label="Dismiss verification notice"
+            onClick={() => setVerifyNotice(null)}
+            className="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md opacity-80 transition-[opacity,background-color] duration-150 hover:bg-background/30 hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
         </Alert>
       )}
 
       <Frame>
         <FramePanel>
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/70 px-4 py-3.5">
-            <div>
-              <h2 className="text-sm font-semibold tracking-tight">Immutable Audit Timeline</h2>
+          <div className="flex flex-col gap-3 border-b border-border/70 px-4 py-3.5 lg:flex-row lg:items-center lg:justify-between">
+            <div className="space-y-0.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm font-semibold tracking-tight text-foreground">
+                  Immutable Audit Timeline
+                </h2>
+                <Badge variant="secondary" className="font-mono-tabular text-[10px]">
+                  {searchQuery.trim()
+                    ? `${filteredEvents.length} of ${events.length}`
+                    : `${events.length} total`}
+                </Badge>
+              </div>
               <p className="text-[11px] text-muted-foreground">
-                Every delegation, checkout, kill-switch epoch bump, and blocked attack recorded with principal isolation.
+                Every delegation, checkout, kill-switch epoch bump, and blocked attack. Select any
+                row to inspect forensic metadata.
               </p>
             </div>
-            <div className="flex flex-wrap gap-1">
-              {CATEGORIES.map((cat) => (
+
+            <div className="relative w-full lg:w-72">
+              <Search
+                className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
+                aria-hidden="true"
+              />
+              <Input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                aria-label="Search audit events"
+                placeholder="Filter by ID, summary, tx, category…"
+                className="h-8 pl-8 pr-8 text-xs placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  aria-label="Clear audit search"
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-1.5 top-1/2 inline-flex h-5 w-5 -translate-y-1/2 cursor-pointer items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <X className="h-3 w-3" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div
+            role="group"
+            aria-label="Audit category filters"
+            className="flex flex-wrap items-center gap-1.5 border-b border-border/70 bg-muted/20 px-4 py-2.5"
+          >
+            {CATEGORIES.map((cat) => {
+              const active = category === cat;
+              return (
                 <button
                   key={cat}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => onChangeCategory(cat)}
-                  className={`cursor-pointer rounded-md border px-2 py-1 font-mono-tabular text-[10px] font-medium transition-colors ${
-                    category === cat
-                      ? 'border-ring bg-accent text-foreground'
-                      : 'border-border bg-muted/40 text-muted-foreground hover:text-foreground'
-                  }`}
+                  className={cn(
+                    'cursor-pointer rounded-md border px-2.5 py-1 font-mono-tabular text-[10px] font-medium',
+                    'transition-[background-color,border-color,color] duration-150',
+                    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                    active
+                      ? 'border-ring bg-card text-foreground shadow-2xs'
+                      : 'border-border bg-muted/40 text-muted-foreground hover:bg-card/80 hover:text-foreground',
+                  )}
                 >
                   {cat}
                 </button>
-              ))}
-            </div>
+              );
+            })}
           </div>
 
           <Table>
             <TableHeader>
-              <TableRow>
+              <TableRow className="hover:bg-transparent">
                 <TableHead>Event ID</TableHead>
                 <TableHead>Category</TableHead>
                 <TableHead>Summary</TableHead>
                 <TableHead>Tx Hash</TableHead>
                 <TableHead>Timestamp</TableHead>
+                <TableHead className="w-8 text-right">
+                  <span className="sr-only">Inspect</span>
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {events.map((evt) => (
-                <TableRow key={evt.eventId}>
-                  <TableCell className="font-mono-tabular text-[11px]">{evt.eventId}</TableCell>
-                  <TableCell>
-                    <Badge
-                      variant={
-                        evt.category === 'KILL_SWITCH' || evt.category === 'RED_TEAM'
-                          ? 'destructive'
-                          : evt.category === 'ESCROW'
-                            ? 'success'
-                            : 'outline'
-                      }
-                      className="font-mono-tabular text-[10px]"
-                    >
-                      {evt.category}
-                    </Badge>
-                  </TableCell>
-                  <TableCell className="text-xs text-foreground">{evt.summary}</TableCell>
-                  <TableCell className="font-mono-tabular text-[11px] text-muted-foreground">
-                    {evt.txHash ? shortHash(evt.txHash, 8, 6) : '—'}
-                  </TableCell>
-                  <TableCell className="font-mono-tabular text-[11px] text-muted-foreground whitespace-nowrap">
-                    {new Date(evt.createdAtIso).toLocaleTimeString()}
-                  </TableCell>
-                </TableRow>
-              ))}
-              {events.length === 0 && (
-                <TableRow>
-                  <TableCell colSpan={5} className="py-8 text-center text-xs text-muted-foreground">
-                    No audit events in category {category}.
+              {filteredEvents.map((evt) => {
+                const isSelected = selectedEvent?.eventId === evt.eventId;
+                return (
+                  <TableRow
+                    key={evt.eventId}
+                    onClick={() => setSelectedEvent(evt)}
+                    className={cn(
+                      'cursor-pointer',
+                      isSelected && 'bg-accent/60 hover:bg-accent/70',
+                    )}
+                  >
+                    <TableCell className="whitespace-nowrap">
+                      <button
+                        type="button"
+                        aria-label={`Inspect audit event ${evt.eventId}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedEvent(evt);
+                        }}
+                        className="cursor-pointer rounded font-mono-tabular text-[11px] font-medium text-foreground underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        {evt.eventId}
+                      </button>
+                    </TableCell>
+                    <TableCell>
+                      <Badge
+                        variant={categoryBadgeVariant(evt.category)}
+                        className="font-mono-tabular text-[10px]"
+                      >
+                        {evt.category}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="text-xs text-foreground">{evt.summary}</TableCell>
+                    <TableCell className="whitespace-nowrap font-mono-tabular text-[11px] text-muted-foreground">
+                      {evt.txHash ? shortHash(evt.txHash, 8, 6) : 'Off-chain'}
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap font-mono-tabular text-[11px] text-muted-foreground">
+                      {formatRowTime(evt.createdAtIso)}
+                    </TableCell>
+                    <TableCell className="text-right text-muted-foreground">
+                      <ChevronRight className="ml-auto h-3.5 w-3.5" aria-hidden="true" />
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+
+              {filteredEvents.length === 0 && (
+                <TableRow className="hover:bg-transparent">
+                  <TableCell colSpan={6} className="py-10 text-center">
+                    <div className="flex flex-col items-center gap-2 text-xs text-muted-foreground">
+                      <span>
+                        {searchQuery.trim()
+                          ? `No audit events match "${searchQuery.trim()}" in ${category}.`
+                          : `No audit events recorded in category ${category}.`}
+                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {searchQuery.trim() && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => setSearchQuery('')}
+                          >
+                            Clear search
+                          </Button>
+                        )}
+                        {category !== 'ALL' && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => onChangeCategory('ALL')}
+                          >
+                            Show all categories
+                          </Button>
+                        )}
+                      </div>
+                    </div>
                   </TableCell>
                 </TableRow>
               )}
@@ -339,6 +662,214 @@ export function ComplianceStudioView({
           </Table>
         </FramePanel>
       </Frame>
+
+      <Drawer
+        open={selectedEvent !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setSelectedEvent(null);
+            setCopiedKey(null);
+          }
+        }}
+      >
+        {selectedEvent && selectedTimestamps && (
+          <DrawerPopup className="max-w-lg">
+            <div data-slot="forensic-drawer" className="flex min-h-0 flex-1 flex-col">
+              <DrawerHeader>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge
+                    variant={categoryBadgeVariant(selectedEvent.category)}
+                    className="font-mono-tabular text-[10px]"
+                  >
+                    {selectedEvent.category}
+                  </Badge>
+                  <Badge variant="outline" className="font-mono-tabular text-[10px]">
+                    {selectedEvent.eventId}
+                  </Badge>
+                </div>
+                <DrawerTitle className="mt-1">Forensic Audit Event</DrawerTitle>
+                <DrawerDescription>{selectedEvent.summary}</DrawerDescription>
+              </DrawerHeader>
+
+              <DrawerPanel className="space-y-4 text-xs">
+                <section
+                  aria-labelledby="forensic-timestamps-heading"
+                  className="space-y-2 rounded-lg border border-border bg-muted/25 p-3.5"
+                >
+                  <h3
+                    id="forensic-timestamps-heading"
+                    className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground"
+                  >
+                    <Clock className="h-3.5 w-3.5 text-ring" aria-hidden="true" />
+                    Timestamps
+                  </h3>
+                  <dl className="space-y-2 text-[11px]">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <dt className="text-muted-foreground">Local</dt>
+                      <dd className="font-mono-tabular text-foreground">
+                        {selectedTimestamps.local}
+                      </dd>
+                    </div>
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <dt className="text-muted-foreground">UTC</dt>
+                      <dd className="font-mono-tabular text-foreground">
+                        {selectedTimestamps.utc}
+                      </dd>
+                    </div>
+                    <div className="flex flex-wrap items-baseline justify-between gap-2 border-t border-border/60 pt-2">
+                      <dt className="text-muted-foreground">ISO-8601</dt>
+                      <dd className="break-all font-mono-tabular font-medium text-foreground">
+                        {selectedTimestamps.iso}
+                      </dd>
+                    </div>
+                  </dl>
+                </section>
+
+                <section
+                  aria-labelledby="forensic-who-heading"
+                  className="space-y-2 rounded-lg border border-border bg-muted/25 p-3.5"
+                >
+                  <h3
+                    id="forensic-who-heading"
+                    className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground"
+                  >
+                    <UserCheck className="h-3.5 w-3.5 text-ring" aria-hidden="true" />
+                    Who
+                  </h3>
+                  <dl className="space-y-2.5 text-[11px]">
+                    <div className="space-y-0.5">
+                      <dt className="text-muted-foreground">Actor</dt>
+                      <dd className="break-all font-mono-tabular text-foreground">
+                        {selectedEvent.actor ?? selectedPrincipal}
+                      </dd>
+                    </div>
+                    <div className="space-y-0.5">
+                      <dt className="text-muted-foreground">Principal Account</dt>
+                      <dd className="break-all font-mono-tabular text-foreground">
+                        {selectedPrincipal}
+                      </dd>
+                    </div>
+                    <div className="space-y-0.5 border-t border-border/60 pt-2">
+                      <dt className="text-muted-foreground">Principal DID</dt>
+                      <dd className="break-all font-mono-tabular text-foreground">
+                        {`did:ccd:testnet:acc:${selectedPrincipal}`}
+                      </dd>
+                    </div>
+                  </dl>
+                </section>
+
+                <section
+                  aria-labelledby="forensic-what-heading"
+                  className="space-y-2.5 rounded-lg border border-border bg-muted/25 p-3.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <h3
+                      id="forensic-what-heading"
+                      className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground"
+                    >
+                      <FileText className="h-3.5 w-3.5 text-ring" aria-hidden="true" />
+                      What
+                    </h3>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 px-2 text-[11px]"
+                      onClick={() => void copyText('payload', selectedPayloadJson)}
+                    >
+                      {copiedKey === 'payload' ? (
+                        <>
+                          <Check className="h-3 w-3 text-emerald-700 dark:text-emerald-300" aria-hidden="true" />
+                          Copied
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3 w-3" aria-hidden="true" />
+                          Copy JSON
+                        </>
+                      )}
+                    </Button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge
+                      variant={categoryBadgeVariant(selectedEvent.category)}
+                      className="font-mono-tabular text-[10px]"
+                    >
+                      {selectedEvent.category}
+                    </Badge>
+                    <span className="text-xs text-foreground">{selectedEvent.summary}</span>
+                  </div>
+
+                  <pre className="max-h-56 overflow-auto rounded-lg border border-border bg-background/80 p-3 font-mono-tabular text-[11px] leading-relaxed text-foreground">
+                    {selectedPayloadJson}
+                  </pre>
+                </section>
+
+                <section
+                  aria-labelledby="forensic-where-heading"
+                  className="space-y-2 rounded-lg border border-border bg-muted/25 p-3.5"
+                >
+                  <h3
+                    id="forensic-where-heading"
+                    className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground"
+                  >
+                    <Globe className="h-3.5 w-3.5 text-ring" aria-hidden="true" />
+                    Where
+                  </h3>
+                  <dl className="space-y-2.5 text-[11px]">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <dt className="text-muted-foreground">Network</dt>
+                      <dd className="font-mono-tabular text-foreground">
+                        {selectedEvent.network ?? 'concordium:testnet'}
+                      </dd>
+                    </div>
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <dt className="text-muted-foreground">Resource</dt>
+                      <dd className="break-all font-mono-tabular text-foreground">
+                        {selectedEvent.resource ?? '—'}
+                      </dd>
+                    </div>
+                    <div className="space-y-0.5 border-t border-border/60 pt-2">
+                      <dt className="text-muted-foreground">Transaction Hash</dt>
+                      <dd className="break-all font-mono-tabular text-foreground">
+                        {selectedEvent.txHash ?? 'Off-chain / Pre-tx block'}
+                      </dd>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2">
+                      <dt className="text-muted-foreground">PII Check</dt>
+                      <dd className="font-mono-tabular font-medium text-emerald-800 dark:text-emerald-300">
+                        raw_pii_stored: false
+                      </dd>
+                    </div>
+                  </dl>
+                </section>
+              </DrawerPanel>
+
+              <DrawerFooter>
+                <DrawerClose render={<Button variant="ghost" size="sm" />}>Cancel</DrawerClose>
+                <Button
+                  size="sm"
+                  onClick={() =>
+                    void copyText('event', JSON.stringify(selectedEvent, null, 2))
+                  }
+                >
+                  {copiedKey === 'event' ? (
+                    <>
+                      <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                      Copied Record
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                      Copy Full Record
+                    </>
+                  )}
+                </Button>
+              </DrawerFooter>
+            </div>
+          </DrawerPopup>
+        )}
+      </Drawer>
     </div>
   );
 }
