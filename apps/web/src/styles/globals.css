@@ -1,0 +1,113 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-info: var(--info);
+  --color-info-foreground: var(--info-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-sm: 0.375rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.625rem;
+  --radius-xl: 0.875rem;
+}
+
+:root {
+  --background: oklch(0.985 0.002 248);
+  --foreground: oklch(0.16 0.012 252);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.16 0.012 252);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.16 0.012 252);
+  --primary: oklch(0.2 0.02 254);
+  --primary-foreground: oklch(0.985 0.002 248);
+  --secondary: oklch(0.955 0.005 248);
+  --secondary-foreground: oklch(0.2 0.02 254);
+  --muted: oklch(0.95 0.006 248);
+  --muted-foreground: oklch(0.42 0.014 252);
+  --accent: oklch(0.94 0.008 248);
+  --accent-foreground: oklch(0.18 0.02 254);
+  --destructive: oklch(0.51 0.21 26);
+  --destructive-foreground: oklch(0.99 0 0);
+  --success: oklch(0.93 0.045 156);
+  --success-foreground: oklch(0.28 0.1 156);
+  --warning: oklch(0.94 0.055 82);
+  --warning-foreground: oklch(0.32 0.11 72);
+  --info: oklch(0.93 0.038 245);
+  --info-foreground: oklch(0.3 0.105 245);
+  --border: oklch(0.89 0.008 248);
+  --input: oklch(0.87 0.009 248);
+  --ring: oklch(0.48 0.14 250);
+}
+
+.dark {
+  --background: oklch(0.13 0.01 254);
+  --foreground: oklch(0.95 0.005 248);
+  --card: oklch(0.165 0.012 254);
+  --card-foreground: oklch(0.95 0.005 248);
+  --popover: oklch(0.185 0.014 254);
+  --popover-foreground: oklch(0.95 0.005 248);
+  --primary: oklch(0.96 0.004 248);
+  --primary-foreground: oklch(0.14 0.012 254);
+  --secondary: oklch(0.215 0.014 254);
+  --secondary-foreground: oklch(0.93 0.005 248);
+  --muted: oklch(0.2 0.012 254);
+  --muted-foreground: oklch(0.73 0.012 250);
+  --accent: oklch(0.235 0.016 254);
+  --accent-foreground: oklch(0.96 0.004 248);
+  --destructive: oklch(0.54 0.215 26);
+  --destructive-foreground: oklch(0.99 0 0);
+  --success: oklch(0.24 0.055 156);
+  --success-foreground: oklch(0.87 0.11 156);
+  --warning: oklch(0.26 0.06 80);
+  --warning-foreground: oklch(0.89 0.11 80);
+  --info: oklch(0.24 0.05 245);
+  --info-foreground: oklch(0.86 0.1 245);
+  --border: oklch(0.25 0.014 254);
+  --input: oklch(0.27 0.016 254);
+  --ring: oklch(0.64 0.14 248);
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--background);
+    color: var(--foreground);
+  }
+}
+
+.font-mono-tabular,
+[data-slot="monetary-amount"],
+[data-slot="crypto-hash"],
+[data-slot="countdown-timer"],
+[data-slot="contract-index"] {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
