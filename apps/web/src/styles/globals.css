@@ -1,11 +1,13 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme inline {
-  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
   --color-background: var(--background);
   --color-foreground: var(--foreground);
+  --color-shell: var(--shell);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
   --color-popover: var(--popover);
@@ -29,66 +31,72 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+
   --radius-sm: 0.375rem;
   --radius-md: 0.5rem;
-  --radius-lg: 0.625rem;
-  --radius-xl: 0.875rem;
+  --radius-lg: 0.6875rem;
+  --radius-xl: 0.9375rem;
 }
 
 :root {
-  --background: oklch(0.985 0.002 248);
-  --foreground: oklch(0.16 0.012 252);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+
+  --shell: oklch(0.968 0.004 258);
+  --background: oklch(0.985 0.003 258);
+  --foreground: oklch(0.155 0.015 260);
   --card: oklch(1 0 0);
-  --card-foreground: oklch(0.16 0.012 252);
+  --card-foreground: oklch(0.155 0.015 260);
   --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.16 0.012 252);
-  --primary: oklch(0.2 0.02 254);
-  --primary-foreground: oklch(0.985 0.002 248);
-  --secondary: oklch(0.955 0.005 248);
-  --secondary-foreground: oklch(0.2 0.02 254);
-  --muted: oklch(0.95 0.006 248);
-  --muted-foreground: oklch(0.42 0.014 252);
-  --accent: oklch(0.94 0.008 248);
-  --accent-foreground: oklch(0.18 0.02 254);
-  --destructive: oklch(0.51 0.21 26);
+  --popover-foreground: oklch(0.155 0.015 260);
+  --primary: oklch(0.19 0.022 262);
+  --primary-foreground: oklch(0.99 0.002 258);
+  --secondary: oklch(0.948 0.005 258);
+  --secondary-foreground: oklch(0.21 0.018 260);
+  --muted: oklch(0.946 0.006 258);
+  --muted-foreground: oklch(0.41 0.016 258);
+  --accent: oklch(0.932 0.009 258);
+  --accent-foreground: oklch(0.17 0.02 260);
+  --destructive: oklch(0.49 0.21 25);
   --destructive-foreground: oklch(0.99 0 0);
-  --success: oklch(0.93 0.045 156);
-  --success-foreground: oklch(0.28 0.1 156);
+  --success: oklch(0.93 0.04 158);
+  --success-foreground: oklch(0.27 0.095 158);
   --warning: oklch(0.94 0.055 82);
-  --warning-foreground: oklch(0.32 0.11 72);
-  --info: oklch(0.93 0.038 245);
-  --info-foreground: oklch(0.3 0.105 245);
-  --border: oklch(0.89 0.008 248);
-  --input: oklch(0.87 0.009 248);
-  --ring: oklch(0.48 0.14 250);
+  --warning-foreground: oklch(0.31 0.11 72);
+  --info: oklch(0.93 0.042 255);
+  --info-foreground: oklch(0.29 0.12 256);
+  --border: oklch(0.885 0.008 258);
+  --input: oklch(0.865 0.01 258);
+  --ring: oklch(0.5 0.17 262);
 }
 
 .dark {
-  --background: oklch(0.13 0.01 254);
-  --foreground: oklch(0.95 0.005 248);
-  --card: oklch(0.165 0.012 254);
-  --card-foreground: oklch(0.95 0.005 248);
-  --popover: oklch(0.185 0.014 254);
-  --popover-foreground: oklch(0.95 0.005 248);
-  --primary: oklch(0.96 0.004 248);
-  --primary-foreground: oklch(0.14 0.012 254);
-  --secondary: oklch(0.215 0.014 254);
-  --secondary-foreground: oklch(0.93 0.005 248);
-  --muted: oklch(0.2 0.012 254);
-  --muted-foreground: oklch(0.73 0.012 250);
-  --accent: oklch(0.235 0.016 254);
-  --accent-foreground: oklch(0.96 0.004 248);
-  --destructive: oklch(0.54 0.215 26);
+  --shell: oklch(0.105 0.008 262);
+  --background: oklch(0.128 0.01 262);
+  --foreground: oklch(0.955 0.004 256);
+  --card: oklch(0.158 0.011 262);
+  --card-foreground: oklch(0.955 0.004 256);
+  --popover: oklch(0.18 0.013 262);
+  --popover-foreground: oklch(0.955 0.004 256);
+  --primary: oklch(0.965 0.004 256);
+  --primary-foreground: oklch(0.13 0.012 262);
+  --secondary: oklch(0.212 0.013 262);
+  --secondary-foreground: oklch(0.935 0.005 256);
+  --muted: oklch(0.196 0.012 262);
+  --muted-foreground: oklch(0.74 0.012 256);
+  --accent: oklch(0.228 0.015 262);
+  --accent-foreground: oklch(0.965 0.004 256);
+  --destructive: oklch(0.54 0.215 25);
   --destructive-foreground: oklch(0.99 0 0);
-  --success: oklch(0.24 0.055 156);
-  --success-foreground: oklch(0.87 0.11 156);
-  --warning: oklch(0.26 0.06 80);
-  --warning-foreground: oklch(0.89 0.11 80);
-  --info: oklch(0.24 0.05 245);
-  --info-foreground: oklch(0.86 0.1 245);
-  --border: oklch(0.25 0.014 254);
-  --input: oklch(0.27 0.016 254);
-  --ring: oklch(0.64 0.14 248);
+  --success: oklch(0.23 0.052 158);
+  --success-foreground: oklch(0.88 0.105 158);
+  --warning: oklch(0.255 0.058 80);
+  --warning-foreground: oklch(0.9 0.105 80);
+  --info: oklch(0.235 0.052 255);
+  --info-foreground: oklch(0.87 0.095 255);
+  --border: oklch(0.245 0.013 262);
+  --input: oklch(0.268 0.015 262);
+  --ring: oklch(0.67 0.15 258);
 }
 
 @layer base {
@@ -97,8 +105,9 @@
   }
   body {
     font-family: var(--font-sans);
-    background-color: var(--background);
+    background-color: var(--shell);
     color: var(--foreground);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
 }
 
@@ -110,4 +119,56 @@
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.01em;
+}
+
+/* Origin-aware popovers and crisp drawer entrance */
+[data-slot="select-popup"],
+[data-slot="preview-card-popup"] {
+  transform-origin: var(--transform-origin, top center);
+  transition:
+    transform 150ms var(--ease-out),
+    opacity 150ms var(--ease-out);
+}
+
+[data-slot="select-popup"][data-starting-style],
+[data-slot="select-popup"][data-ending-style],
+[data-slot="preview-card-popup"][data-starting-style],
+[data-slot="preview-card-popup"][data-ending-style] {
+  opacity: 0;
+  transform: scale(0.96);
+}
+
+[data-slot="drawer-popup"] {
+  transition:
+    transform 240ms var(--ease-drawer),
+    opacity 200ms var(--ease-out);
+}
+
+[data-slot="drawer-popup"][data-starting-style],
+[data-slot="drawer-popup"][data-ending-style] {
+  opacity: 0;
+  transform: translateX(100%);
+}
+
+[data-slot="dialog-popup"]:not([data-instant="true"]) {
+  transition:
+    transform 180ms var(--ease-out),
+    opacity 160ms var(--ease-out);
+}
+
+[data-slot="dialog-popup"]:not([data-instant="true"])[data-starting-style],
+[data-slot="dialog-popup"]:not([data-instant="true"])[data-ending-style] {
+  opacity: 0;
+  transform: translate(-50%, -48%) scale(0.97);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-slot="select-popup"],
+  [data-slot="preview-card-popup"],
+  [data-slot="drawer-popup"],
+  [data-slot="dialog-popup"],
+  [data-slot="button"] {
+    transition-duration: 0ms !important;
+    transform: none !important;
+  }
 }

@@ -41,6 +41,22 @@ export interface PrincipalState extends PrincipalSummary {
   onboardingCompleted: boolean;
 }
 
+export interface TreasuryCashflowPoint {
+  label: string;
+  balanceEur: number;
+  settledEur: number;
+}
+
+export interface TreasuryMetrics {
+  availableMinor: number;
+  lockedEscrowMinor: number;
+  settledVolumeMinor: number;
+  refundedVolumeMinor: number;
+  spentTodayMinor: number;
+  blockedThreatsCount: number;
+  cashflowSeries: TreasuryCashflowPoint[];
+}
+
 export interface TelemetryResponse {
   network: 'testnet' | 'mainnet';
   offlineMode: boolean;
@@ -63,6 +79,7 @@ export interface TelemetryResponse {
     maxTxPerHour: number;
     maxExpirySeconds: number;
   };
+  treasuryMetrics: TreasuryMetrics;
   contracts: {
     cis8: string;
     cis8004: string;
@@ -132,6 +149,7 @@ export interface ConsentEscalation {
   reason: string;
   status: 'AWAITING_HUMAN_CONSENT' | 'APPROVED' | 'REJECTED';
   approvalTxHash: string | null;
+  reviewerNote: string | null;
   createdAtIso: string;
   resolvedAtIso: string | null;
 }
@@ -208,6 +226,9 @@ export interface AuditEventItem {
   category: string;
   summary: string;
   txHash: string | null;
+  actor?: string;
+  resource?: string;
+  network?: string;
   payload: Record<string, unknown>;
   createdAtIso: string;
 }
@@ -238,6 +259,13 @@ export async function getJson<T>(path: string): Promise<T> {
 export function postJson<T>(path: string, body?: unknown): Promise<ApiFetchResult<T>> {
   return request<T>(path, {
     method: 'POST',
+    body: JSON.stringify(body ?? {}),
+  });
+}
+
+export function patchJson<T>(path: string, body?: unknown): Promise<ApiFetchResult<T>> {
+  return request<T>(path, {
+    method: 'PATCH',
     body: JSON.stringify(body ?? {}),
   });
 }
@@ -305,17 +333,62 @@ export const api = {
       '/api/v1/onboarding/house-rules',
       body,
     ),
+  previewCis8Payload: (body: {
+    principalAccount?: string;
+    chainNamespace: string;
+    keyType: 'secp256k1-compressed' | 'ed25519';
+    publicKeyHex: string;
+  }) =>
+    postJson<{
+      domainTag: string;
+      canonicalMessageHex: string;
+      byteLength: number;
+      cis8ContractUri: string;
+    }>('/api/v1/swarm/cis8/canonical-payload', body),
+  createSubAgent: (body: {
+    principalAccount: string;
+    handle: string;
+    label?: string;
+    chainType: 'evm-secp256k1' | 'solana-ed25519';
+    chainNamespace?: string;
+    publicKeyHex: string;
+    perTxCapMinor: number;
+    dailyCapMinor: number;
+    categories?: string[];
+  }) =>
+    postJson<{ agent?: SubAgentItem; txHash?: string; code?: string; message?: string }>(
+      '/api/v1/swarm/agents',
+      body,
+    ),
+  updateSubAgent: (
+    agentId: string,
+    body: {
+      principalAccount: string;
+      status?: 'Active' | 'Paused';
+      perTxCapMinor?: number;
+      dailyCapMinor?: number;
+      label?: string;
+      reason?: string;
+    },
+  ) =>
+    patchJson<{ agent?: SubAgentItem; txHash?: string; code?: string; message?: string }>(
+      `/api/v1/swarm/agents/${encodeURIComponent(agentId)}`,
+      body,
+    ),
   dispatchCommand: (principalAccount: string, command: string) =>
     postJson<Record<string, unknown>>('/api/v1/swarm/dispatch', { principalAccount, command }),
   checkout: (body: Record<string, unknown>) =>
     postJson<Record<string, unknown>>('/api/v1/x402/checkout', body),
-  approveConsent: (orderId: number) =>
-    postJson<{ status: string; approvalTx: { transactionHash: string } }>(
+  approveConsent: (orderId: number, reviewerNote?: string) =>
+    postJson<{ status: string; approvalTx: { transactionHash: string }; escalation: ConsentEscalation }>(
       `/api/v1/x402/consent/${orderId}/approve`,
-      {},
+      { reviewerNote },
     ),
-  rejectConsent: (orderId: number) =>
-    postJson<{ status: string }>(`/api/v1/x402/consent/${orderId}/reject`, {}),
+  rejectConsent: (orderId: number, reviewerNote?: string) =>
+    postJson<{ status: string; escalation: ConsentEscalation }>(
+      `/api/v1/x402/consent/${orderId}/reject`,
+      { reviewerNote },
+    ),
   revokeOne: (agentId: string, principalAccount: string, reason: string) =>
     postJson(`/api/v1/swarm/agents/${encodeURIComponent(agentId)}/revoke`, {
       principalAccount,
@@ -327,6 +400,23 @@ export const api = {
       { principalAccount, reason },
     ),
   resetDemo: () => postJson('/api/v1/swarm/reset-demo', {}),
+  lockEscrow: (body: {
+    principalAccount: string;
+    agentId?: string;
+    sellerDomain: string;
+    amountMinor: number;
+    rail: 'cis2_teurq_escrow' | 'native_ccd_escrow' | 'plt_direct';
+    slaDurationSecs: number;
+  }) =>
+    postJson<{ escrow?: EscrowItem; code?: string; message?: string }>(
+      '/api/v1/escrow/lock',
+      body,
+    ),
+  commitEscrow: (orderId: number, payloadSha256: string) =>
+    postJson<{ escrow?: EscrowItem; code?: string; message?: string }>(
+      `/api/v1/escrow/${orderId}/commit`,
+      { payloadSha256 },
+    ),
   revealEscrow: (orderId: number, payloadPreimage: string) =>
     postJson<{ escrow?: EscrowItem; code?: string; message?: string }>(
       `/api/v1/escrow/${orderId}/reveal`,
@@ -337,12 +427,37 @@ export const api = {
       `/api/v1/escrow/${orderId}/refund`,
       {},
     ),
+  issueNullifier: (body: {
+    sellerBadgeId: string;
+    buyerOwnerAccount: string;
+    orderId: number;
+    idDocIssuer: string;
+    nationalIdNo: string;
+  }) =>
+    postJson<{
+      identityNullifierHex: string;
+      ed25519SignatureHex: string;
+      piiZeroized: boolean;
+    }>('/api/v1/reputation/nullifier', body),
+  submitFeedback: (body: {
+    orderId: number;
+    principalAccount: string;
+    ratingBps: number;
+    comment: string;
+    identityNullifierHex: string;
+    attestationSignatureHex: string;
+  }) =>
+    postJson<{ review?: SellerReputationItem['reviews'][number]; code?: string; message?: string }>(
+      '/api/v1/reputation/feedback',
+      body,
+    ),
   simulateSybil: (subAgentCount = 2000, siblingAccountCount = 26) =>
     postJson<{
       tier1Accepted: number;
       tier1Rejected: number;
       tier2Accepted: number;
       tier2Rejected: number;
+      totalCollapsedToOneHuman: number;
       identityNullifierHex: string;
       elapsedMs: number;
     }>('/api/v1/reputation/simulate-sybil', { subAgentCount, siblingAccountCount }),
