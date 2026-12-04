@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Check, Copy, KeyRound, RefreshCw } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Check, Copy, KeyRound, RefreshCw, ShieldCheck } from 'lucide-react';
 import { api, type SubAgentItem } from '@/lib/api';
 import { cn, shortHash } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
@@ -76,6 +76,9 @@ export function DelegateAgentDialog({
   const [publicKeyHex, setPublicKeyHex] = useState(() =>
     generateDeterministicKeyHex('evm-secp256k1', 'sub-agent-base-03', 1),
   );
+  const [cis8SignatureHex, setCis8SignatureHex] = useState<string | null>(null);
+  const [derivedAddress, setDerivedAddress] = useState<string | null>(null);
+  const [keyGenerating, setKeyGenerating] = useState(false);
   const [perTxEur, setPerTxEur] = useState(() =>
     Math.max(1, Math.round(defaultPerTxMinor / 1_000_000)),
   );
@@ -88,6 +91,9 @@ export function DelegateAgentDialog({
   const [copiedHex, setCopiedHex] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ title: string; detail: string } | null>(null);
+
+  const keyRequestSeqRef = useRef(0);
+  const wasOpenRef = useRef(false);
 
   const chainNamespace = chainType === 'solana-ed25519' ? 'solana:devnet' : 'eip155:8453';
   const keyType = chainType === 'solana-ed25519' ? 'ed25519' : 'secp256k1-compressed';
@@ -103,14 +109,76 @@ export function DelegateAgentDialog({
     Number.isFinite(dailyEur) &&
     perTxEur > 0 &&
     dailyEur >= perTxEur;
-  const canSubmit = Boolean(principalAccount && cleanHandle && isKeyValid && capsValid && !busy);
+  const canSubmit = Boolean(
+    principalAccount && cleanHandle && isKeyValid && capsValid && !busy && !keyGenerating,
+  );
+
+  const requestSignedKey = useCallback(
+    async (
+      targetChain: ChainOption,
+      targetNamespace: string,
+      seedSlug: string,
+      fallbackNonce: number,
+    ) => {
+      const seq = keyRequestSeqRef.current + 1;
+      keyRequestSeqRef.current = seq;
+      setKeyGenerating(true);
+      try {
+        const res = await api.signCis8Demo({
+          principalAccount: principalAccount || undefined,
+          chainType: targetChain,
+          chainNamespace: targetNamespace,
+        });
+        if (seq !== keyRequestSeqRef.current) return;
+        if (res.ok && res.data.publicKeyHex && res.data.cis8SignatureHex) {
+          setPublicKeyHex(res.data.publicKeyHex);
+          setCis8SignatureHex(res.data.cis8SignatureHex);
+          setDerivedAddress(res.data.derivedAddress || null);
+          return;
+        }
+      } catch {
+        // Fall back to deterministic local public key when offline.
+      } finally {
+        if (seq === keyRequestSeqRef.current) {
+          setKeyGenerating(false);
+        }
+      }
+
+      if (seq === keyRequestSeqRef.current) {
+        setPublicKeyHex(generateDeterministicKeyHex(targetChain, seedSlug, fallbackNonce));
+        setCis8SignatureHex(null);
+        setDerivedAddress(null);
+      }
+    },
+    [principalAccount],
+  );
 
   useEffect(() => {
-    if (!open) return;
-    setError(null);
-    setPerTxEur(Math.max(1, Math.round(defaultPerTxMinor / 1_000_000)));
-    setDailyEur(Math.max(1, Math.round(defaultDailyMinor / 1_000_000)));
-  }, [open, defaultPerTxMinor, defaultDailyMinor]);
+    if (!open) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (!wasOpenRef.current) {
+      wasOpenRef.current = true;
+      setError(null);
+      setPerTxEur(Math.max(1, Math.round(defaultPerTxMinor / 1_000_000)));
+      setDailyEur(Math.max(1, Math.round(defaultDailyMinor / 1_000_000)));
+      if (principalAccount && !cis8SignatureHex) {
+        void requestSignedKey(chainType, chainNamespace, cleanHandle || 'agent', keyNonce);
+      }
+    }
+  }, [
+    open,
+    defaultPerTxMinor,
+    defaultDailyMinor,
+    principalAccount,
+    cis8SignatureHex,
+    chainType,
+    chainNamespace,
+    cleanHandle,
+    keyNonce,
+    requestSignedKey,
+  ]);
 
   useEffect(() => {
     if (!open || !isKeyValid) {
@@ -154,6 +222,7 @@ export function DelegateAgentDialog({
   function handleChainChange(next: ChainOption) {
     setChainType(next);
     setError(null);
+    const nextNamespace = next === 'solana-ed25519' ? 'solana:devnet' : 'eip155:8453';
     const nextHandle =
       next === 'solana-ed25519'
         ? handle.replace('base', 'sol')
@@ -164,14 +233,17 @@ export function DelegateAgentDialog({
     );
     const nextNonce = keyNonce + 1;
     setKeyNonce(nextNonce);
+    setCis8SignatureHex(null);
+    setDerivedAddress(null);
     setPublicKeyHex(generateDeterministicKeyHex(next, nextHandle, nextNonce));
+    void requestSignedKey(next, nextNamespace, nextHandle.replace(/^@/, '') || 'agent', nextNonce);
   }
 
   function handleGenerateKey() {
     const nextNonce = keyNonce + 1;
     setKeyNonce(nextNonce);
     setError(null);
-    setPublicKeyHex(generateDeterministicKeyHex(chainType, cleanHandle || 'agent', nextNonce));
+    void requestSignedKey(chainType, chainNamespace, cleanHandle || 'agent', nextNonce);
   }
 
   async function handleCopyHex() {
@@ -221,6 +293,7 @@ export function DelegateAgentDialog({
         chainType,
         chainNamespace,
         publicKeyHex: cleanKey,
+        cis8SignatureHex: cis8SignatureHex ?? undefined,
         perTxCapMinor: Math.round(perTxEur * 1_000_000),
         dailyCapMinor: Math.round(dailyEur * 1_000_000),
       });
@@ -230,6 +303,8 @@ export function DelegateAgentDialog({
         const nextSlug = `sub-agent-${chainType === 'solana-ed25519' ? 'sol' : 'base'}-${String(nextNonce + 2).padStart(2, '0')}`;
         setKeyNonce(nextNonce);
         setHandle(nextSlug);
+        setCis8SignatureHex(null);
+        setDerivedAddress(null);
         setPublicKeyHex(generateDeterministicKeyHex(chainType, nextSlug, nextNonce));
         onOpenChange(false);
         onCreated?.(res.data.agent, res.data.txHash);
@@ -275,7 +350,7 @@ export function DelegateAgentDialog({
         </DialogHeader>
 
         <DialogPanel>
-          <form id="delegate-agent-form" onSubmit={handleSubmit} className="space-y-4">
+          <form id="delegate-agent-form" onSubmit={handleSubmit} className="space-y-3.5">
             {error && (
               <Alert variant="error">
                 <AlertTitle>{error.title}</AlertTitle>
@@ -338,17 +413,24 @@ export function DelegateAgentDialog({
                   type="button"
                   variant="outline"
                   size="sm"
+                  loading={keyGenerating}
                   onClick={handleGenerateKey}
                   className="h-7 px-2.5 text-[11px]"
                 >
-                  <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                  {!keyGenerating && <RefreshCw className="h-3 w-3" aria-hidden="true" />}
                   Generate Key
                 </Button>
               </div>
               <Input
                 id="delegate-pubkey"
                 value={publicKeyHex}
-                onChange={(e) => setPublicKeyHex(e.target.value.trim())}
+                onChange={(e) => {
+                  keyRequestSeqRef.current += 1;
+                  setKeyGenerating(false);
+                  setPublicKeyHex(e.target.value.trim());
+                  setCis8SignatureHex(null);
+                  setDerivedAddress(null);
+                }}
                 className="font-mono-tabular text-xs"
                 placeholder={
                   chainType === 'solana-ed25519'
@@ -373,6 +455,22 @@ export function DelegateAgentDialog({
                   {cleanKey.length} / {expectedLength}
                 </span>
               </div>
+              {cis8SignatureHex && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-success-foreground/25 bg-success/55 px-2.5 py-1.5 text-[11px] text-success-foreground">
+                  <span className="inline-flex items-center gap-1.5 font-semibold">
+                    <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>Signed CIS-8/v1/canonical</span>
+                  </span>
+                  <span
+                    data-slot="crypto-hash"
+                    className="font-mono-tabular text-[11px]"
+                    title={cis8SignatureHex}
+                  >
+                    sig {shortHash(cis8SignatureHex, 12, 8)}
+                    {derivedAddress ? ` · ${shortHash(derivedAddress, 8, 6)}` : ''}
+                  </span>
+                </div>
+              )}
             </Field>
 
             <div className="rounded-lg border border-border bg-muted/25 p-3.5 space-y-2">
@@ -437,6 +535,49 @@ export function DelegateAgentDialog({
                   Canonical payload preview unavailable right now.
                 </p>
               )}
+            </div>
+
+            <div
+              aria-label="Concordium registration sequence"
+              className="rounded-lg border border-border/80 bg-muted/20 p-3 space-y-2"
+            >
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <span className="font-medium text-foreground">
+                  Sequential Concordium Finality Pipeline
+                </span>
+                <Badge
+                  variant={cis8SignatureHex ? 'success' : 'outline'}
+                  className="font-mono-tabular text-[10px]"
+                >
+                  {cis8SignatureHex ? 'Proof Ready' : 'Unsigned Key'}
+                </Badge>
+              </div>
+              <ol className="grid gap-1.5 sm:grid-cols-3 text-[11px]">
+                <li className="rounded-md border border-border/80 bg-card px-2.5 py-2">
+                  <div className="font-mono-tabular font-semibold text-foreground">
+                    1. CIS-8 External Key
+                  </div>
+                  <div className="mt-0.5 text-[10px] text-muted-foreground">
+                    {cis8SignatureHex ? 'Signature verified' : 'Key binding anchor'}
+                  </div>
+                </li>
+                <li className="rounded-md border border-border/80 bg-card px-2.5 py-2">
+                  <div className="font-mono-tabular font-semibold text-foreground">
+                    2. CIS-8004 Agent Badge
+                  </div>
+                  <div className="mt-0.5 text-[10px] text-muted-foreground">
+                    Principal DID lineage
+                  </div>
+                </li>
+                <li className="rounded-md border border-border/80 bg-card px-2.5 py-2">
+                  <div className="font-mono-tabular font-semibold text-foreground">
+                    3. Swarm Policy Overlay
+                  </div>
+                  <div className="mt-0.5 font-mono-tabular text-[10px] text-muted-foreground">
+                    €{Number.isFinite(perTxEur) ? perTxEur : 0} / €{Number.isFinite(dailyEur) ? dailyEur : 0} caps
+                  </div>
+                </li>
+              </ol>
             </div>
 
             <div className="grid gap-3.5 sm:grid-cols-2">

@@ -543,6 +543,44 @@ export function EscrowVaultView({
     }
   }
 
+  async function handleReapExpired() {
+    setBusyKey('reap-expired');
+    setNotice(null);
+    try {
+      const targetPrincipal = principalAccount || resolvedPrincipal || undefined;
+      const res = await api.reapExpiredEscrows(targetPrincipal);
+      if (res.ok) {
+        const count = res.data.refundedCount;
+        setNotice({
+          variant: count > 0 ? 'success' : 'info',
+          title:
+            count > 0
+              ? `Reclaimed ${count} expired order(s) — ${formatEurMinor(res.data.refundedMinor)} returned to treasury`
+              : 'No expired escrow locks ready for reclamation',
+          detail:
+            count > 0
+              ? `Refunded ${res.data.refundedOrderIds.map((id) => `#${id}`).join(', ')} · €0.00 user gas.`
+              : 'All active locks remain within their SLA delivery window.',
+        });
+      } else {
+        setNotice({
+          variant: 'error',
+          title: 'Batch timeout reclaim rejected',
+          detail: res.data.message ?? `Unable to reap expired escrows (HTTP ${res.status}).`,
+        });
+      }
+      onChanged();
+    } catch {
+      setNotice({
+        variant: 'error',
+        title: 'Network error',
+        detail: 'Could not reach the Clearance API to reclaim expired escrows.',
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
   function handleLockOpenChange(open: boolean) {
     setLockOpen(open);
     if (open) {
@@ -708,10 +746,27 @@ export function EscrowVaultView({
                 Sellers unlock funds only after revealing a payload matching the expected schema hash, field marker, and SHA-256 commitment.
               </p>
             </div>
-            <Button size="sm" onClick={() => handleLockOpenChange(true)}>
-              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-              Lock New Escrow
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                size="sm"
+                variant={metrics.refundableCount > 0 ? 'destructive-outline' : 'outline'}
+                loading={busyKey === 'reap-expired'}
+                disabled={metrics.refundableCount === 0}
+                onClick={() => void handleReapExpired()}
+              >
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                Reap Expired
+                {metrics.refundableCount > 0 && (
+                  <span className="font-mono-tabular text-[11px]">
+                    ({metrics.refundableCount})
+                  </span>
+                )}
+              </Button>
+              <Button size="sm" onClick={() => handleLockOpenChange(true)}>
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                Lock New Escrow
+              </Button>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/70 bg-muted/20 px-4 py-2.5">

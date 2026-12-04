@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import {
   Check,
   CheckCircle2,
@@ -147,6 +148,22 @@ export function ComplianceStudioView({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const copyTimerRef = useRef<number | null>(null);
 
+  const outboxQuery = useQuery({
+    queryKey: ['principal', principalAccount || 'default', 'webhook-outbox', events.length],
+    queryFn: async () => {
+      try {
+        return await api.webhookOutbox(principalAccount || undefined);
+      } catch {
+        return { outbox: [], deliveredCount: 0 };
+      }
+    },
+    retry: false,
+  });
+
+  const outboxItems = outboxQuery.data?.outbox ?? [];
+  const outboxDeliveredCount = outboxQuery.data?.deliveredCount ?? 0;
+  const latestOutboxItem = outboxItems[0];
+
   useEffect(() => {
     return () => {
       if (copyTimerRef.current !== null) {
@@ -284,13 +301,18 @@ export function ComplianceStudioView({
                   leaves Concordium identity credentials.
                 </CardDescription>
               </div>
-              <Badge variant="success" className="font-mono-tabular">
-                {zkReceiptCount} Zero-PII ZK Receipt{zkReceiptCount === 1 ? '' : 's'}
-              </Badge>
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge variant="success" className="font-mono-tabular">
+                  {zkReceiptCount} Zero-PII ZK Receipt{zkReceiptCount === 1 ? '' : 's'}
+                </Badge>
+                <Badge variant="info" className="font-mono-tabular">
+                  Outbox Delivered · {outboxDeliveredCount}
+                </Badge>
+              </div>
             </div>
           </CardHeader>
 
-          <CardPanel className="grid flex-1 gap-3 sm:grid-cols-3">
+          <CardPanel className="grid flex-1 gap-3 sm:grid-cols-2">
             <div className="rounded-lg border border-border/80 bg-muted/25 px-3.5 py-2.5">
               <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
                 Signed Format
@@ -324,6 +346,24 @@ export function ComplianceStudioView({
               </div>
               <div className="mt-0.5 text-[11px] text-muted-foreground">
                 PostgreSQL CHECK constraint
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-border/80 bg-muted/25 px-3.5 py-2.5">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                Outbox Delivered
+              </div>
+              <div className="mt-1 font-mono-tabular text-xs font-semibold text-foreground">
+                {outboxDeliveredCount} / {outboxItems.length} receipt
+                {outboxItems.length === 1 ? '' : 's'}
+              </div>
+              <div
+                className="mt-0.5 truncate font-mono-tabular text-[11px] text-muted-foreground"
+                title={latestOutboxItem?.payloadSha256}
+              >
+                {latestOutboxItem
+                  ? `SHA-256 ${shortHash(latestOutboxItem.payloadSha256, 8, 6)}`
+                  : 'Transactional webhook log'}
               </div>
             </div>
           </CardPanel>

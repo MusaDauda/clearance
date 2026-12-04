@@ -111,6 +111,9 @@ export interface SubAgentItem {
   swarmEpoch: number;
   expiresAtIso: string;
   revocationReason?: string;
+  cis8TxHash?: string;
+  cis8004TxHash?: string;
+  policyTxHash?: string;
 }
 
 export interface HandshakeTrace {
@@ -345,6 +348,33 @@ export const api = {
       byteLength: number;
       cis8ContractUri: string;
     }>('/api/v1/swarm/cis8/canonical-payload', body),
+  signCis8Demo: (body: {
+    principalAccount?: string;
+    chainType: 'evm-secp256k1' | 'solana-ed25519';
+    chainNamespace?: string;
+  }) =>
+    postJson<{
+      publicKeyHex: string;
+      derivedAddress: string;
+      cis8SignatureHex: string;
+      canonicalMessageHex: string;
+      domainTag: string;
+    }>('/api/v1/swarm/cis8/sign-demo', body),
+  issueLeiCredential: (body: {
+    principalAccount: string;
+    corporateLei: string;
+    entityName: string;
+    jurisdiction: string;
+  }) =>
+    postJson<{
+      credential: {
+        credentialId: string;
+        corporateLei: string;
+        payloadSha256: string;
+        signatureHex: string;
+        issuedAtIso: string;
+      };
+    }>('/api/v1/lei/issue', body),
   createSubAgent: (body: {
     principalAccount: string;
     handle: string;
@@ -352,11 +382,20 @@ export const api = {
     chainType: 'evm-secp256k1' | 'solana-ed25519';
     chainNamespace?: string;
     publicKeyHex: string;
+    cis8SignatureHex?: string;
     perTxCapMinor: number;
     dailyCapMinor: number;
     categories?: string[];
   }) =>
-    postJson<{ agent?: SubAgentItem; txHash?: string; code?: string; message?: string }>(
+    postJson<{
+      agent?: SubAgentItem;
+      txHash?: string;
+      cis8TxHash?: string;
+      cis8004TxHash?: string;
+      policyTxHash?: string;
+      code?: string;
+      message?: string;
+    }>(
       '/api/v1/swarm/agents',
       body,
     ),
@@ -427,6 +466,26 @@ export const api = {
       `/api/v1/escrow/${orderId}/refund`,
       {},
     ),
+  reapExpiredEscrows: (principalAccount?: string) =>
+    postJson<{
+      refundedCount: number;
+      refundedMinor: number;
+      refundedOrderIds: number[];
+      code?: string;
+      message?: string;
+    }>('/api/v1/escrow/reap-expired', principalAccount ? { principalAccount } : {}),
+  webhookOutbox: (principal?: string) =>
+    getJson<{
+      outbox: Array<{
+        outboxId: string;
+        eventType?: string;
+        deliveryStatus: string;
+        payloadSha256: string;
+        summary?: string;
+        createdAtIso: string;
+      }>;
+      deliveredCount: number;
+    }>(`/api/v1/webhooks/outbox${principal ? `?principal=${encodeURIComponent(principal)}` : ''}`),
   issueNullifier: (body: {
     sellerBadgeId: string;
     buyerOwnerAccount: string;

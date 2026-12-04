@@ -11,6 +11,11 @@ import {
   Wallet,
 } from 'lucide-react';
 import { api, type TelemetryResponse } from '@/lib/api';
+import {
+  connectBrowserWallet,
+  hasBrowserWalletExtension,
+  type BrowserWalletConnection,
+} from '@/lib/wallet';
 import { cn, formatEurMinor, shortHash } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -109,11 +114,31 @@ export function OnboardingView({
   );
 
   const [busy, setBusy] = useState(false);
+  const [walletBusy, setWalletBusy] = useState(false);
+  const [extensionDetected, setExtensionDetected] = useState<boolean>(() =>
+    hasBrowserWalletExtension(),
+  );
+  const [walletConnection, setWalletConnection] = useState<BrowserWalletConnection>(() => ({
+    connected: false,
+    accountAddress: null,
+    mode: hasBrowserWalletExtension() ? 'browser_extension' : 'sponsored_demo_signer',
+  }));
+  const [issuedLeiVc, setIssuedLeiVc] = useState<{
+    credentialId: string;
+    corporateLei: string;
+    payloadSha256: string;
+    signatureHex: string;
+    issuedAtIso: string;
+  } | null>(null);
   const [notice, setNotice] = useState<{
-    variant: 'success' | 'error';
+    variant: 'success' | 'error' | 'info';
     title: string;
     detail: string;
   } | null>(null);
+
+  useEffect(() => {
+    setExtensionDetected(hasBrowserWalletExtension());
+  }, []);
 
   useEffect(() => {
     if (!principal) return;
@@ -123,7 +148,34 @@ export function OnboardingView({
     setAutoCapEur(Math.round(principal.autoSpendCapMinor / 1_000_000));
     setDailyCapEur(Math.round(principal.dailySwarmCapMinor / 1_000_000));
     setCountries(principal.allowedCountries);
+    setIssuedLeiVc(null);
   }, [principal?.principalAccount]);
+
+  async function handleConnectWallet() {
+    setWalletBusy(true);
+    try {
+      const present = hasBrowserWalletExtension();
+      setExtensionDetected(present);
+      const result = await connectBrowserWallet();
+      setWalletConnection(result);
+      if (result.connected && result.accountAddress) {
+        setNotice({
+          variant: 'success',
+          title: 'Concordium Browser Wallet connected',
+          detail: `Active extension account ${shortHash(result.accountAddress, 12, 8)} linked to session.`,
+        });
+      } else {
+        setNotice({
+          variant: 'info',
+          title: 'Sponsored Demo Signer Active',
+          detail:
+            'No Concordium Browser Wallet extension connected — Protocol 10 gas sponsor co-signs demo transactions.',
+        });
+      }
+    } finally {
+      setWalletBusy(false);
+    }
+  }
 
   async function handleFaucet() {
     if (!account) return;
@@ -164,17 +216,34 @@ export function OnboardingView({
     setBusy(true);
     setNotice(null);
     try {
+      const trimmedEntity = entityName.trim();
+      const normalizedCountry = jurisdiction.trim().toUpperCase();
       const res = await api.bindLeiBadge({
         principalAccount: account,
         corporateLei: normalizedLei,
-        entityName: entityName.trim(),
-        jurisdiction: jurisdiction.trim().toUpperCase(),
+        entityName: trimmedEntity,
+        jurisdiction: normalizedCountry,
       });
       if (res.ok) {
+        let vcNote = '';
+        try {
+          const vcRes = await api.issueLeiCredential({
+            principalAccount: account,
+            corporateLei: normalizedLei,
+            entityName: trimmedEntity,
+            jurisdiction: normalizedCountry,
+          });
+          if (vcRes.ok && vcRes.data?.credential) {
+            setIssuedLeiVc(vcRes.data.credential);
+            vcNote = ` · VC ${shortHash(vcRes.data.credential.credentialId, 12, 6)}`;
+          }
+        } catch {
+          // Softly ignore when offline or endpoint unavailable.
+        }
         setNotice({
           variant: 'success',
           title: `Anchored CIS-8004 badge ${res.data.badgeId}`,
-          detail: `Bound corporate LEI ${res.data.corporateLei} · tx ${shortHash(res.data.txHash, 12, 8)}`,
+          detail: `Bound corporate LEI ${res.data.corporateLei} · tx ${shortHash(res.data.txHash, 12, 8)}${vcNote}`,
         });
         onChanged();
         setStep(3);
@@ -384,6 +453,45 @@ export function OnboardingView({
                 </div>
               </CardHeader>
               <CardPanel className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/80 bg-muted/20 px-3.5 py-3">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
+                        <Wallet className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+                        Concordium Signer Mode
+                      </span>
+                      {walletConnection.connected &&
+                      walletConnection.mode === 'browser_extension' ? (
+                        <Badge variant="success" className="font-mono-tabular">
+                          Browser Extension Connected
+                        </Badge>
+                      ) : extensionDetected ? (
+                        <Badge variant="info" className="font-mono-tabular">
+                          Browser Extension Detected
+                        </Badge>
+                      ) : (
+                        <Badge variant="secondary" className="font-mono-tabular">
+                          Sponsored Demo Signer Active
+                        </Badge>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-muted-foreground">
+                      {walletConnection.connected && walletConnection.accountAddress
+                        ? `Connected extension account ${shortHash(walletConnection.accountAddress, 10, 6)}.`
+                        : 'Concordium Browser Wallet optional — Protocol 10 sponsor signs demo transactions automatically.'}
+                    </p>
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    loading={walletBusy}
+                    onClick={() => void handleConnectWallet()}
+                  >
+                    <Wallet className="h-3.5 w-3.5" aria-hidden="true" />
+                    Connect Browser Wallet
+                  </Button>
+                </div>
+
                 <div className="grid gap-3 sm:grid-cols-3">
                   <div className="rounded-lg border border-border bg-muted/25 p-3.5">
                     <div className="text-[11px] text-muted-foreground">Principal Account</div>
@@ -782,7 +890,51 @@ export function OnboardingView({
                       : 'Incomplete LEI'}
                   </dd>
                 </div>
+                <div className="flex items-center justify-between gap-3">
+                  <dt className="shrink-0 text-muted-foreground">CorporateLeiCredential</dt>
+                  <dd
+                    className="truncate font-mono-tabular text-foreground"
+                    title={issuedLeiVc?.credentialId}
+                  >
+                    {issuedLeiVc
+                      ? shortHash(issuedLeiVc.credentialId, 14, 8)
+                      : 'Anchor in Step 02'}
+                  </dd>
+                </div>
               </dl>
+
+              {issuedLeiVc && (
+                <div className="space-y-1.5 rounded-lg border border-border/80 bg-muted/25 p-3 text-[11px]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-foreground">
+                      W3C CorporateLeiCredential
+                    </span>
+                    <Badge variant="success" className="font-mono-tabular text-[10px]">
+                      Ed25519 Signed
+                    </Badge>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 font-mono-tabular">
+                    <span className="shrink-0 text-muted-foreground">Credential ID</span>
+                    <span
+                      data-slot="crypto-hash"
+                      className="truncate text-foreground"
+                      title={issuedLeiVc.credentialId}
+                    >
+                      {shortHash(issuedLeiVc.credentialId, 14, 10)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 font-mono-tabular">
+                    <span className="shrink-0 text-muted-foreground">Ed25519 Signature</span>
+                    <span
+                      data-slot="crypto-hash"
+                      className="truncate text-foreground"
+                      title={issuedLeiVc.signatureHex}
+                    >
+                      {shortHash(issuedLeiVc.signatureHex, 14, 10)}
+                    </span>
+                  </div>
+                </div>
+              )}
 
               <div className="space-y-2 rounded-lg border border-border/80 bg-muted/25 p-3">
                 <div className="flex items-center justify-between gap-2 text-[11px]">
