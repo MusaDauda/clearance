@@ -1,0 +1,24 @@
+[workspace]
+resolver = "2"
+members = [
+    "contracts/swarm-registry",
+    "contracts/cis2-teurq",
+    "contracts/commit-reveal-escrow",
+    "contracts/sybil-reputation",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+authors = ["Musa Dauda <Marshalmusa143@gmail.com>"]
+
+[workspace.dependencies]
+concordium-std = { version = "11.0", default-features = false }
+concordium-cis2 = { version = "7.0", default-features = false }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
