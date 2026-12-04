@@ -66,6 +66,7 @@ export interface ConsentEscalationRecord {
   reason: string;
   status: 'AWAITING_HUMAN_CONSENT' | 'APPROVED' | 'REJECTED';
   approvalTxHash: string | null;
+  reviewerNote: string | null;
   createdAtIso: string;
   resolvedAtIso: string | null;
 }
@@ -103,6 +104,9 @@ export interface AuditEventRecord {
   summary: string;
   txHash: string | null;
   payload: Record<string, unknown>;
+  actor?: string;
+  resource?: string;
+  network?: string;
   createdAtIso: string;
 }
 

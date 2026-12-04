@@ -528,6 +528,9 @@ export function createApiContext(config: AppConfig): ApiContext {
       category: 'DELEGATION',
       summary: 'Registered @sub-agent-base-01 (Base secp256k1) with €50.00 auto-spend cap',
       txHash: sha256Hex('seed-reg-base-01'),
+      actor: DEFAULT_PRINCIPAL_ACCOUNT,
+      resource: `contract:${config.contracts.swarmRegistry},0`,
+      network: `concordium:${config.network}`,
       payload: { agentId: 'sub-agent-base-01', perTxCapMinor: 50_000_000, dailyCapMinor: 200_000_000 },
       createdAtIso: new Date(now.getTime() - 300_000).toISOString(),
     });
@@ -537,6 +540,9 @@ export function createApiContext(config: AppConfig): ApiContext {
       category: 'ESCROW',
       summary: 'Settled Order #4091 (€25.00 tEURQ) to acme-data.io after on-chain SHA-256 reveal',
       txHash: seedSettled.settleTxHash,
+      actor: '@sub-agent-base-01',
+      resource: `contract:${config.contracts.escrow},0#4091`,
+      network: `concordium:${config.network}`,
       payload: { orderId: 4091, amountMinor: 25_000_000, payloadSha256: settledSha },
       createdAtIso: new Date(now.getTime() - 114_000).toISOString(),
     });
@@ -593,8 +599,20 @@ export function createApiContext(config: AppConfig): ApiContext {
   };
 
   const logAudit = (entry: Omit<AuditEventRecord, 'eventId' | 'createdAtIso'>): AuditEventRecord => {
+    const inferredResource =
+      entry.resource ??
+      (entry.category === 'ESCROW'
+        ? `contract:${config.contracts.escrow},0`
+        : entry.category === 'REPUTATION'
+          ? `contract:${config.contracts.reputation},0`
+          : entry.category === 'DOMAIN'
+            ? String(entry.payload.merchantHost ?? 'domain-manifest')
+            : `contract:${config.contracts.swarmRegistry},0`);
     const full: AuditEventRecord = {
       ...entry,
+      actor: entry.actor ?? entry.principalAccount,
+      resource: inferredResource,
+      network: entry.network ?? `concordium:${config.network}`,
       eventId: `evt_${randomUUID().slice(0, 10)}`,
       createdAtIso: new Date().toISOString(),
     };

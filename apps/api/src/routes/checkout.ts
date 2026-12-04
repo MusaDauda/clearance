@@ -123,6 +123,14 @@ export async function registerCheckoutRoutes(app: FastifyInstance, ctx: ApiConte
     if (!agent || agent.principalAccount !== principalAcc) {
       throw new ClearanceError('SUB_AGENT_NOT_FOUND', `Sub-agent @${agentKey} is not registered`, 404);
     }
+    if (agent.status === 'Paused') {
+      throw new ClearanceError(
+        'SUB_AGENT_PAUSED',
+        `Sub-agent ${agent.handle} is temporarily frozen by operator policy`,
+        403,
+        'Resume the sub-agent from the Command Center inspector drawer to re-enable checkout.',
+      );
+    }
     if (agent.status !== 'Active' || agent.swarmEpoch < principal.swarmEpoch) {
       throw new ClearanceError(
         'SUB_AGENT_REVOKED',
@@ -285,6 +293,7 @@ export async function registerCheckoutRoutes(app: FastifyInstance, ctx: ApiConte
         reason: decision.reason,
         status: 'AWAITING_HUMAN_CONSENT',
         approvalTxHash: null,
+        reviewerNote: null,
         createdAtIso: new Date().toISOString(),
         resolvedAtIso: null,
       };
@@ -501,7 +510,7 @@ export async function registerCheckoutRoutes(app: FastifyInstance, ctx: ApiConte
     return { escalations: ctx.store.getEscalationsByPrincipal(account) };
   });
 
-  app.post<{ Params: { orderId: string }; Body: { principalAccount?: string } }>(
+  app.post<{ Params: { orderId: string }; Body: { principalAccount?: string; reviewerNote?: string } }>(
     '/api/v1/x402/consent/:orderId/approve',
     async (req, reply) => {
       const orderId = Number(req.params.orderId);
@@ -561,8 +570,10 @@ export async function registerCheckoutRoutes(app: FastifyInstance, ctx: ApiConte
       });
 
       principal.teurqBalanceMinor = Math.max(0, principal.teurqBalanceMinor - escalation.amountMinor);
+      const reviewerNote = req.body?.reviewerNote?.trim() || null;
       escalation.status = 'APPROVED';
       escalation.approvalTxHash = approvalTx.transactionHash;
+      escalation.reviewerNote = reviewerNote;
       escalation.resolvedAtIso = new Date().toISOString();
 
       const matchingTrace = ctx.store.handshakes.find((h) => h.orderId === orderId);
@@ -589,7 +600,8 @@ export async function registerCheckoutRoutes(app: FastifyInstance, ctx: ApiConte
         category: 'CONSENT',
         summary: `Principal co-signed Order #${orderId} (€${(escalation.amountMinor / 1_000_000).toFixed(2)} tEURQ, €0.00 user gas)`,
         txHash: approvalTx.transactionHash,
-        payload: { orderId, lockTxHash: locked.sponsoredTx.transactionHash },
+        resource: `order:#${orderId}`,
+        payload: { orderId, lockTxHash: locked.sponsoredTx.transactionHash, reviewerNote },
       });
       ctx.emitSse('consent.approved', { escalation, escrow: locked.record });
 
@@ -597,7 +609,7 @@ export async function registerCheckoutRoutes(app: FastifyInstance, ctx: ApiConte
     },
   );
 
-  app.post<{ Params: { orderId: string } }>(
+  app.post<{ Params: { orderId: string }; Body: { reviewerNote?: string } }>(
     '/api/v1/x402/consent/:orderId/reject',
     async (req, reply) => {
       const orderId = Number(req.params.orderId);
@@ -605,7 +617,9 @@ export async function registerCheckoutRoutes(app: FastifyInstance, ctx: ApiConte
       if (!escalation) {
         return reply.status(404).send({ code: 'ESCALATION_NOT_FOUND', message: 'Not found', status: 404 });
       }
+      const reviewerNote = req.body?.reviewerNote?.trim() || null;
       escalation.status = 'REJECTED';
+      escalation.reviewerNote = reviewerNote;
       escalation.resolvedAtIso = new Date().toISOString();
       const trace = ctx.store.handshakes.find((h) => h.orderId === orderId);
       if (trace) {
@@ -614,9 +628,19 @@ export async function registerCheckoutRoutes(app: FastifyInstance, ctx: ApiConte
           step: 'eligibility',
           label: 'Rejected by Principal',
           status: 'blocked',
-          detail: 'Operator rejected high-value escalation (€0.00 tEURQ spent)',
+          detail: reviewerNote
+            ? `Rejected by operator: ${reviewerNote}`
+            : 'Operator rejected high-value escalation (€0.00 tEURQ spent)',
         };
       }
+      ctx.logAudit({
+        principalAccount: escalation.principalAccount,
+        category: 'CONSENT',
+        summary: `Principal rejected Order #${orderId} (€0.00 tEURQ moved)`,
+        txHash: null,
+        resource: `order:#${orderId}`,
+        payload: { orderId, status: 'REJECTED', reviewerNote },
+      });
       return { status: 'REJECTED', escalation };
     },
   );

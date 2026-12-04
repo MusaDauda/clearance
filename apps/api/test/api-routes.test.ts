@@ -77,11 +77,62 @@ describe('Clearance API routes', () => {
     const approved = await app.inject({
       method: 'POST',
       url: `/api/v1/x402/consent/${orderId}/approve`,
-      payload: {},
+      payload: { reviewerNote: 'Verified quarterly aviation feed renewal' },
     });
     expect(approved.statusCode).toBe(200);
     expect(approved.json().status).toBe('APPROVED');
+    expect(approved.json().escalation.reviewerNote).toBe('Verified quarterly aviation feed renewal');
     expect(approved.json().escrow.status).toBe('Locked');
+  });
+
+  it('freezes, resumes, and updates spending caps on an individual sub-agent', async () => {
+    running = await buildServer();
+    const { app } = running;
+
+    const paused = await app.inject({
+      method: 'PATCH',
+      url: '/api/v1/swarm/agents/sub-agent-base-01',
+      payload: { status: 'Paused', reason: 'Routine threshold check' },
+    });
+    expect(paused.statusCode).toBe(200);
+    expect(paused.json().agent.status).toBe('Paused');
+
+    const blockedBuy = await app.inject({
+      method: 'POST',
+      url: '/api/v1/x402/checkout',
+      payload: {
+        merchantDomain: 'acme-data.io',
+        agentId: 'sub-agent-base-01',
+        amountMinor: 10_000_000,
+        useStandingSession: true,
+      },
+    });
+    expect(blockedBuy.statusCode).toBe(403);
+    expect(blockedBuy.json().code).toBe('SUB_AGENT_PAUSED');
+
+    const resumed = await app.inject({
+      method: 'PATCH',
+      url: '/api/v1/swarm/agents/sub-agent-base-01',
+      payload: { status: 'Active', perTxCapMinor: 75_000_000, dailyCapMinor: 300_000_000 },
+    });
+    expect(resumed.statusCode).toBe(200);
+    expect(resumed.json().agent.status).toBe('Active');
+    expect(resumed.json().agent.perTxCapMinor).toBe(75_000_000);
+
+    const okBuy = await app.inject({
+      method: 'POST',
+      url: '/api/v1/x402/checkout',
+      payload: {
+        merchantDomain: 'acme-data.io',
+        agentId: 'sub-agent-base-01',
+        amountMinor: 60_000_000,
+        useStandingSession: true,
+      },
+    });
+    expect(okBuy.statusCode).toBe(200);
+
+    const telemetry = await app.inject({ method: 'GET', url: '/api/v1/telemetry' });
+    expect(telemetry.json().treasuryMetrics.cashflowSeries.length).toBeGreaterThanOrEqual(2);
   });
 
   it('blocks phishing twin domain and executes all 6 red-team scenarios cleanly', async () => {

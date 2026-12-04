@@ -211,6 +211,9 @@ export async function registerSwarmRoutes(app: FastifyInstance, ctx: ApiContext)
     if (!agent || agent.principalAccount !== account) {
       return { active: false, rejectionCode: 'SUB_AGENT_NOT_FOUND', swarmEpoch: principal.swarmEpoch };
     }
+    if (agent.status === 'Paused') {
+      return { active: false, rejectionCode: 'SUB_AGENT_PAUSED', swarmEpoch: principal.swarmEpoch };
+    }
     if (agent.status !== 'Active' || agent.swarmEpoch < principal.swarmEpoch) {
       return { active: false, rejectionCode: 'SUB_AGENT_REVOKED', swarmEpoch: principal.swarmEpoch };
     }
@@ -232,6 +235,144 @@ export async function registerSwarmRoutes(app: FastifyInstance, ctx: ApiContext)
       swarmEpoch: principal.swarmEpoch,
     };
   });
+
+  interface PolicyPatchBody {
+    principalAccount?: string;
+    status?: 'Active' | 'Paused';
+    perTxCapMinor?: number;
+    dailyCapMinor?: number;
+    allowedCategories?: number;
+    categories?: string[];
+    label?: string;
+    reason?: string;
+  }
+
+  const handlePolicyUpdate = async (
+    idParam: string,
+    body: PolicyPatchBody | undefined,
+    reply: import('fastify').FastifyReply,
+  ) => {
+    const account = ctx.getPrincipalOrDefault(body?.principalAccount);
+    const principal = ctx.store.principals.get(account)!;
+    const agent = ctx.store.subAgents.get(idParam.replace(/^@/, ''));
+    if (!agent || agent.principalAccount !== account) {
+      return reply.status(404).send({
+        code: 'SUB_AGENT_NOT_FOUND',
+        message: `Sub-agent ${idParam} not found`,
+        status: 404,
+      });
+    }
+    if (agent.status === 'Revoked') {
+      return reply.status(409).send({
+        code: 'SUB_AGENT_ALREADY_REVOKED',
+        message: `Sub-agent ${agent.handle} is permanently revoked and cannot be edited`,
+        status: 409,
+      });
+    }
+    if (principal.globalKillSwitch && body?.status === 'Active') {
+      return reply.status(403).send({
+        code: 'SWARM_KILL_SWITCH_ACTIVE',
+        message: 'Cannot resume a sub-agent while the global kill switch is active',
+        status: 403,
+      });
+    }
+
+    const nextPerTx = body?.perTxCapMinor !== undefined ? Math.floor(body.perTxCapMinor) : agent.perTxCapMinor;
+    const nextDaily = body?.dailyCapMinor !== undefined ? Math.floor(body.dailyCapMinor) : agent.dailyCapMinor;
+    if (nextPerTx <= 0 || nextDaily < nextPerTx) {
+      return reply.status(400).send({
+        code: 'INVALID_CAP_CONFIGURATION',
+        message: 'dailyCapMinor must be >= perTxCapMinor and > 0',
+        status: 400,
+      });
+    }
+
+    const previousStatus = agent.status;
+    const capsChanged =
+      nextPerTx !== agent.perTxCapMinor ||
+      nextDaily !== agent.dailyCapMinor ||
+      (body?.allowedCategories !== undefined && body.allowedCategories !== agent.allowedCategories);
+
+    agent.perTxCapMinor = nextPerTx;
+    agent.dailyCapMinor = nextDaily;
+    if (body?.allowedCategories !== undefined) agent.allowedCategories = body.allowedCategories;
+    if (body?.categories !== undefined) agent.categories = body.categories;
+    if (body?.label?.trim()) agent.label = body.label.trim();
+    if (body?.status === 'Paused' || body?.status === 'Active') {
+      agent.status = body.status;
+    }
+
+    let sessionReceipt = ctx.store.sessions.get(agent.agentId);
+    if (capsChanged || (previousStatus === 'Paused' && agent.status === 'Active')) {
+      sessionReceipt = ctx.consentRouter.issueSessionReceipt({
+        principalAccount: account,
+        agentId: agent.agentId,
+        perTxAutoCapMinor: agent.perTxCapMinor,
+        dailyCapMinor: agent.dailyCapMinor,
+        allowedCategoriesMask: agent.allowedCategories,
+        predicatesVerified: [
+          `dob <= 20081123 (${principal.minimumAgeYears}+)`,
+          `countryOfResidence in {${principal.allowedCountries.join(',')}}`,
+        ],
+        challengeBlockHash: ctx.simulator.getLatestBlock().blockHash,
+        ttlSeconds: 86_400,
+      });
+      ctx.store.sessions.set(agent.agentId, sessionReceipt);
+    }
+
+    const sponsored = ctx.sponsor.cosignTransaction({
+      txType: 'updateContract',
+      sender: account,
+      nonce: ctx.simulator.nextAccountNonce(account),
+      expiry: TransactionExpiryWindow.secondsFromNow(35),
+      contract: { index: ctx.config.contracts.swarmRegistry, subindex: 0n },
+      entrypoint: 'clearance_swarm_registry.register_sub_agent',
+      parameterHex: Buffer.from(
+        JSON.stringify({
+          agentId: agent.agentId,
+          status: agent.status,
+          perTxCapMinor: agent.perTxCapMinor,
+          dailyCapMinor: agent.dailyCapMinor,
+        }),
+      ).toString('hex'),
+      energy: 18_000n,
+    });
+
+    const summary =
+      body?.status && body.status !== previousStatus
+        ? `${body.status === 'Paused' ? 'Frozen' : 'Resumed'} ${agent.handle} (per-tx €${(agent.perTxCapMinor / 1_000_000).toFixed(2)}, daily €${(agent.dailyCapMinor / 1_000_000).toFixed(2)})`
+        : `Updated spending policy for ${agent.handle} (per-tx €${(agent.perTxCapMinor / 1_000_000).toFixed(2)}, daily €${(agent.dailyCapMinor / 1_000_000).toFixed(2)})`;
+
+    ctx.logAudit({
+      principalAccount: account,
+      category: 'DELEGATION',
+      summary,
+      txHash: sponsored.transactionHash,
+      actor: account,
+      resource: `agent:${agent.handle}`,
+      payload: {
+        agentId: agent.agentId,
+        previousStatus,
+        status: agent.status,
+        perTxCapMinor: agent.perTxCapMinor,
+        dailyCapMinor: agent.dailyCapMinor,
+        reason: body?.reason ?? null,
+      },
+    });
+    ctx.emitSse('swarm.agent.updated', { agent, txHash: sponsored.transactionHash });
+
+    return { agent, sessionReceipt, txHash: sponsored.transactionHash };
+  };
+
+  app.patch<{ Params: { id: string }; Body: PolicyPatchBody }>(
+    '/api/v1/swarm/agents/:id',
+    async (req, reply) => handlePolicyUpdate(req.params.id, req.body, reply),
+  );
+
+  app.post<{ Params: { id: string }; Body: PolicyPatchBody }>(
+    '/api/v1/swarm/agents/:id/policy',
+    async (req, reply) => handlePolicyUpdate(req.params.id, req.body, reply),
+  );
 
   app.post<{ Params: { id: string }; Body: { principalAccount?: string; reason?: string } }>(
     '/api/v1/swarm/agents/:id/revoke',

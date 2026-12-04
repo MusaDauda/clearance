@@ -33,6 +33,49 @@ export async function registerHealthRoutes(app: FastifyInstance, ctx: ApiContext
       .filter((e) => e.status === 'AWAITING_HUMAN_CONSENT').length;
     const block = ctx.simulator.getLatestBlock();
     const tank = ctx.sponsor.getTankStatus();
+    const escrows = ctx.store.getEscrowsByPrincipal(principalAcc);
+    const audits = ctx.store.getAuditEvents(principalAcc);
+
+    let lockedEscrowMinor = 0;
+    let settledVolumeMinor = 0;
+    let refundedVolumeMinor = 0;
+    for (const e of escrows) {
+      if (e.status === 'Locked' || e.status === 'Committed') lockedEscrowMinor += e.amountMinor;
+      else if (e.status === 'Released' || e.status === 'DirectSettled') settledVolumeMinor += e.amountMinor;
+      else if (e.status === 'Refunded') refundedVolumeMinor += e.amountMinor;
+    }
+
+    const spentTodayMinor = agents.reduce((sum, a) => sum + a.spentTodayMinor, 0);
+    const sybilBlocked = [...ctx.store.blockedSybilByBadge.values()].reduce((s, n) => s + n, 0);
+    const auditBlocked = audits.filter((a) => a.category === 'DOMAIN').length;
+
+    const chronological = [...escrows].sort(
+      (a, b) => Date.parse(a.lockedAtIso) - Date.parse(b.lockedAtIso),
+    );
+    const totalOutflow = lockedEscrowMinor + settledVolumeMinor;
+    let runningBalance = principal.teurqBalanceMinor + totalOutflow;
+    let cumulativeSettled = 0;
+    const cashflowSeries: Array<{ label: string; balanceEur: number; settledEur: number }> = [
+      { label: 'Mint', balanceEur: Math.round(runningBalance / 10_000) / 100, settledEur: 0 },
+    ];
+    for (const esc of chronological) {
+      if (esc.status !== 'Refunded') {
+        runningBalance = Math.max(0, runningBalance - esc.amountMinor);
+      }
+      if (esc.status === 'Released' || esc.status === 'DirectSettled') {
+        cumulativeSettled += esc.amountMinor;
+      }
+      cashflowSeries.push({
+        label: `#${esc.orderId}`,
+        balanceEur: Math.round(runningBalance / 10_000) / 100,
+        settledEur: Math.round(cumulativeSettled / 10_000) / 100,
+      });
+    }
+    cashflowSeries.push({
+      label: 'Now',
+      balanceEur: Math.round(principal.teurqBalanceMinor / 10_000) / 100,
+      settledEur: Math.round(settledVolumeMinor / 10_000) / 100,
+    });
 
     return {
       network: ctx.config.network,
@@ -58,6 +101,15 @@ export async function registerHealthRoutes(app: FastifyInstance, ctx: ApiContext
       maxSubAgents: 2000,
       pendingApprovals,
       sponsorTank: tank,
+      treasuryMetrics: {
+        availableMinor: principal.teurqBalanceMinor,
+        lockedEscrowMinor,
+        settledVolumeMinor,
+        refundedVolumeMinor,
+        spentTodayMinor,
+        blockedThreatsCount: auditBlocked + sybilBlocked,
+        cashflowSeries,
+      },
       contracts: {
         cis8: `${ctx.config.contracts.cis8},0`,
         cis8004: `${ctx.config.contracts.cis8004},0`,
