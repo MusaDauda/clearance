@@ -1,0 +1,632 @@
+import { EventEmitter } from 'node:events';
+import { generateKeyPairSync, randomUUID } from 'node:crypto';
+import {
+  AgentRegistryClient,
+  buildAgentCard,
+  Cis2EscrowRail,
+  ConsentRouter,
+  DeterministicChainSimulator,
+  DossierExporter,
+  encodeConcordiumAccount,
+  LockProvider,
+  NullifierService,
+  PltDirectRail,
+  sha256Hex,
+  signDomainManifest,
+  SponsorService,
+  Web3IdVerifier,
+  WellKnownDomainVerifier,
+  type AgentCardDocument,
+  type DomainManifest,
+  type ManagedEscrowRecord,
+} from '@clearance/sdk';
+import type { AppConfig } from './config.js';
+import { InMemoryStore, PostgresMirror, type AuditEventRecord } from './db/store.js';
+
+export interface Ed25519KeyMaterial {
+  readonly publicKeyHex: string;
+  readonly privateKeyPem: string;
+}
+
+export interface MerchantFixture {
+  readonly domain: string;
+  readonly badgeId: string;
+  readonly account: string;
+  readonly displayName: string;
+  readonly manifest: DomainManifest;
+  readonly agentCard: AgentCardDocument;
+  readonly legitimate: boolean;
+  readonly defaultSchemaHash: string;
+  readonly defaultFieldMarker: string;
+}
+
+export interface SseEvent {
+  readonly type: string;
+  readonly timestamp: string;
+  readonly data: Record<string, unknown>;
+}
+
+function generateEd25519(): Ed25519KeyMaterial {
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const spki = publicKey.export({ type: 'spki', format: 'der' }) as Buffer;
+  return {
+    publicKeyHex: spki.subarray(spki.length - 32).toString('hex'),
+    privateKeyPem: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+  };
+}
+
+export const DEFAULT_PRINCIPAL_ACCOUNT = encodeConcordiumAccount(new Uint8Array(32).fill(0x2a));
+export const SECONDARY_PRINCIPAL_ACCOUNT = encodeConcordiumAccount(new Uint8Array(32).fill(0x4b));
+export const LEGIT_MERCHANT_ACCOUNT = encodeConcordiumAccount(new Uint8Array(32).fill(0x7c));
+export const BAD_MERCHANT_ACCOUNT = encodeConcordiumAccount(new Uint8Array(32).fill(0x8d));
+export const SPONSOR_ACCOUNT = encodeConcordiumAccount(new Uint8Array(32).fill(0x5e));
+
+export interface ApiContext {
+  readonly config: AppConfig;
+  readonly store: InMemoryStore;
+  readonly pgMirror: PostgresMirror | null;
+  readonly simulator: DeterministicChainSimulator;
+  readonly registry: AgentRegistryClient;
+  readonly domainVerifier: WellKnownDomainVerifier;
+  readonly zkVerifier: Web3IdVerifier;
+  readonly consentRouter: ConsentRouter;
+  readonly sponsor: SponsorService;
+  readonly lockProvider: LockProvider;
+  readonly nullifierService: NullifierService;
+  readonly dossierExporter: DossierExporter;
+  readonly merchants: Map<string, MerchantFixture>;
+  readonly keys: {
+    readonly sponsor: Ed25519KeyMaterial;
+    readonly merchant: Ed25519KeyMaterial;
+    readonly prover: Ed25519KeyMaterial;
+    readonly nullifier: Ed25519KeyMaterial;
+    readonly dossier: Ed25519KeyMaterial;
+    readonly consent: Ed25519KeyMaterial;
+  };
+  readonly events: EventEmitter;
+  emitSse(type: string, data: Record<string, unknown>): void;
+  logAudit(entry: Omit<AuditEventRecord, 'eventId' | 'createdAtIso'>): AuditEventRecord;
+  resetDemoState(): void;
+  getPrincipalOrDefault(account?: string): string;
+}
+
+export function createApiContext(config: AppConfig): ApiContext {
+  const keys = {
+    sponsor: generateEd25519(),
+    merchant: generateEd25519(),
+    prover: generateEd25519(),
+    nullifier: generateEd25519(),
+    dossier: generateEd25519(),
+    consent: generateEd25519(),
+  };
+
+  const store = new InMemoryStore();
+  const pgMirror = config.databaseUrl ? new PostgresMirror(config.databaseUrl) : null;
+  const simulator = new DeterministicChainSimulator();
+  const events = new EventEmitter();
+  events.setMaxListeners(100);
+
+  const registry = new AgentRegistryClient({
+    mcpBaseUrl: config.agentRegistryMcpUrl,
+    grpcHost: config.grpcHost,
+    grpcPort: config.grpcPort,
+    timeoutMs: 1500,
+    forceGrpc: config.offlineMode,
+    simulator,
+  });
+
+  const domainVerifier = new WellKnownDomainVerifier({
+    registry,
+    allowLoopback: true,
+  });
+
+  const zkVerifier = new Web3IdVerifier({
+    verifierUrl: config.web3IdVerifierUrl,
+    verifyOnline: !config.offlineMode,
+    maxBlockLag: 15,
+  });
+
+  const consentRouter = new ConsentRouter({
+    signerPrivateKeyPem: keys.consent.privateKeyPem,
+    signerPublicKeyHex: keys.consent.publicKeyHex,
+  });
+
+  const sponsor = new SponsorService({
+    sponsorAccount: SPONSOR_ACCOUNT,
+    sponsorPrivateKeyPem: keys.sponsor.privateKeyPem,
+    allowedContractIndices: [
+      config.contracts.cis8,
+      config.contracts.cis8004,
+      config.contracts.swarmRegistry,
+      config.contracts.cis2Teurq,
+      config.contracts.escrow,
+      config.contracts.reputation,
+    ],
+    maxExpirySeconds: config.sponsorMaxExpirySeconds,
+    maxTxPerHour: config.sponsorMaxTxPerHour,
+    dailyGasCapMicroCcd: config.sponsorDailyGasCapMicroCcd,
+  });
+
+  const cis2Escrow = new Cis2EscrowRail({
+    escrowContract: { index: config.contracts.escrow, subindex: 0n },
+    sponsor,
+    store: store.escrows,
+  });
+  const pltDirect = new PltDirectRail({ tokenId: 'EURQ', sponsor });
+  const lockProvider = new LockProvider(cis2Escrow, pltDirect);
+
+  const nullifierService = new NullifierService({
+    domainPepper: Buffer.from(config.nullifierPepperHex, 'hex'),
+    ed25519PrivateKeyPem: keys.nullifier.privateKeyPem,
+    ed25519PublicKeyHex: keys.nullifier.publicKeyHex,
+    web3IdVerifierUrl: config.web3IdVerifierUrl,
+  });
+
+  const dossierExporter = new DossierExporter(
+    keys.dossier.privateKeyPem,
+    keys.dossier.publicKeyHex,
+  );
+
+  const merchants = new Map<string, MerchantFixture>();
+
+  const seed = () => {
+    store.principals.clear();
+    store.subAgents.clear();
+    store.sessions.clear();
+    store.zkReceipts.length = 0;
+    store.escalations.clear();
+    store.escrows.clear();
+    store.reviews.length = 0;
+    store.reviewedByAccount.clear();
+    store.reviewedByNullifier.clear();
+    store.blockedSybilByBadge.clear();
+    store.auditEvents.length = 0;
+    store.handshakes.length = 0;
+    store.nextOrderId = 4100;
+    merchants.clear();
+
+    const now = new Date();
+    const block = simulator.getLatestBlock();
+    const defaultSchemaHash = sha256Hex('{"type":"object","required":["telemetry_records"]}');
+
+    const acmeCard = buildAgentCard({
+      name: 'Acme Data Feed Merchant',
+      description: 'Regulated EU/UK financial and aviation telemetry API',
+      badge: `${config.contracts.cis8004}:0:104`,
+      genesisHash: config.genesisHash,
+      cis8004Index: Number(config.contracts.cis8004),
+      cis8Index: Number(config.contracts.cis8),
+      swarmIndex: Number(config.contracts.swarmRegistry),
+      namespace: 'eip155:8453',
+      keyType: 'secp256k1-compressed',
+      publicKeyHex: '0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798',
+      principalAccount: LEGIT_MERCHANT_ACCOUNT,
+      corporateLei: '5493008812ACMEDATA09',
+      perTxCapMinor: 500_000_000,
+      dailyCapMinor: 5_000_000_000,
+      allowedCategoriesMask: 7,
+    });
+
+    simulator.registerBadge({
+      badgeId: `${config.contracts.cis8004}:0:104`,
+      tokenId: 104n,
+      ownerAccount: LEGIT_MERCHANT_ACCOUNT,
+      ownerPublicKeyHex: keys.merchant.publicKeyHex,
+      agentCardUrl: 'https://acme-data.io/.well-known/agent-card.json',
+      metadataHashHex: acmeCard.metadataHashHex,
+      active: true,
+      cis8004Contract: { index: config.contracts.cis8004, subindex: 0n },
+      cis8Contract: { index: config.contracts.cis8, subindex: 0n },
+    });
+
+    const acmeManifest = signDomainManifest(
+      {
+        schemaVersion: 1,
+        domain: 'acme-data.io',
+        badgeId: `${config.contracts.cis8004}:0:104`,
+        ownerAccount: LEGIT_MERCHANT_ACCOUNT,
+        contractIndex: Number(config.contracts.escrow),
+        contractSubindex: 0,
+        agentCardUrl: 'https://acme-data.io/.well-known/agent-card.json',
+        issuedAt: new Date(now.getTime() - 3_600_000).toISOString(),
+        expiresAt: new Date(now.getTime() + 180 * 86_400_000).toISOString(),
+        nonce: sha256Hex('acme-data.io-nonce-v1'),
+        publicKeyHex: keys.merchant.publicKeyHex,
+      },
+      keys.merchant.privateKeyPem,
+    );
+
+    merchants.set('acme-data.io', {
+      domain: 'acme-data.io',
+      badgeId: `${config.contracts.cis8004}:0:104`,
+      account: LEGIT_MERCHANT_ACCOUNT,
+      displayName: 'Acme Data Feeds',
+      manifest: acmeManifest,
+      agentCard: acmeCard.card,
+      legitimate: true,
+      defaultSchemaHash,
+      defaultFieldMarker: '"telemetry_records":',
+    });
+
+    // Cloned manifest served from a lookalike host to demonstrate domain spoofing protection.
+    merchants.set('acme-data-verify.io', {
+      domain: 'acme-data-verify.io',
+      badgeId: `${config.contracts.cis8004}:0:104`,
+      account: BAD_MERCHANT_ACCOUNT,
+      displayName: 'Acme Verify Twin (Spoofed)',
+      manifest: acmeManifest,
+      agentCard: acmeCard.card,
+      legitimate: false,
+      defaultSchemaHash,
+      defaultFieldMarker: '"telemetry_records":',
+    });
+
+    merchants.set('evil-merchant.test', {
+      domain: 'evil-merchant.test',
+      badgeId: `${config.contracts.cis8004}:0:104`,
+      account: BAD_MERCHANT_ACCOUNT,
+      displayName: 'Evil Merchant Twin (Spoofed)',
+      manifest: acmeManifest,
+      agentCard: acmeCard.card,
+      legitimate: false,
+      defaultSchemaHash,
+      defaultFieldMarker: '"telemetry_records":',
+    });
+
+    const leiHash = sha256Hex('LEI:5493001KJTIIGC8Y1R12:GB');
+    store.principals.set(DEFAULT_PRINCIPAL_ACCOUNT, {
+      principalAccount: DEFAULT_PRINCIPAL_ACCOUNT,
+      entityName: 'Acme Quantitative Capital Ltd',
+      jurisdiction: 'GB',
+      network: config.network,
+      corporateLei: '5493001KJTIIGC8Y1R12',
+      leiCredentialHash: leiHash,
+      badgeId: `${config.contracts.cis8004}:0:100`,
+      credentialRegistrationId: 'cred_9a41f0c82e7b4109',
+      identityProviderIndex: 0,
+      teurqBalanceMinor: 10_000_000_000, // 10,000.00 tEURQ
+      autoSpendCapMinor: config.defaultAutoSpendCapMinor,
+      dailySwarmCapMinor: config.defaultDailySwarmCapMinor,
+      allowedCountries: ['CH', 'DE', 'FR', 'GB', 'NL'],
+      minimumAgeYears: 18,
+      swarmEpoch: 1,
+      globalKillSwitch: false,
+      lastKillSwitchAtIso: null,
+      onboardingCompleted: true,
+    });
+
+    store.principals.set(SECONDARY_PRINCIPAL_ACCOUNT, {
+      principalAccount: SECONDARY_PRINCIPAL_ACCOUNT,
+      entityName: 'Nordic Compute Treasury AB',
+      jurisdiction: 'DE',
+      network: config.network,
+      corporateLei: '5493009NORDICTREAS22',
+      leiCredentialHash: sha256Hex('LEI:5493009NORDICTREAS22:DE'),
+      badgeId: `${config.contracts.cis8004}:0:200`,
+      credentialRegistrationId: 'cred_7b12c39e01aa5400',
+      identityProviderIndex: 1,
+      teurqBalanceMinor: 4_500_000_000,
+      autoSpendCapMinor: 25_000_000,
+      dailySwarmCapMinor: 150_000_000,
+      allowedCountries: ['DE', 'FR', 'NL'],
+      minimumAgeYears: 18,
+      swarmEpoch: 1,
+      globalKillSwitch: false,
+      lastKillSwitchAtIso: null,
+      onboardingCompleted: false,
+    });
+
+    const baseCard = buildAgentCard({
+      name: 'sub-agent-base-01',
+      description: 'Market feed buyer on Base',
+      badge: `${config.contracts.cis8004}:0:101`,
+      genesisHash: config.genesisHash,
+      cis8004Index: Number(config.contracts.cis8004),
+      cis8Index: Number(config.contracts.cis8),
+      swarmIndex: Number(config.contracts.swarmRegistry),
+      namespace: 'eip155:8453',
+      keyType: 'secp256k1-compressed',
+      publicKeyHex: '02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5',
+      principalAccount: DEFAULT_PRINCIPAL_ACCOUNT,
+      corporateLei: '5493001KJTIIGC8Y1R12',
+      perTxCapMinor: 50_000_000,
+      dailyCapMinor: 200_000_000,
+      allowedCategoriesMask: 3,
+    });
+
+    const solCard = buildAgentCard({
+      name: 'sub-agent-sol-02',
+      description: 'GPU compute buyer on Solana',
+      badge: `${config.contracts.cis8004}:0:102`,
+      genesisHash: config.genesisHash,
+      cis8004Index: Number(config.contracts.cis8004),
+      cis8Index: Number(config.contracts.cis8),
+      swarmIndex: Number(config.contracts.swarmRegistry),
+      namespace: 'solana:devnet',
+      keyType: 'ed25519',
+      publicKeyHex: 'd75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a',
+      principalAccount: DEFAULT_PRINCIPAL_ACCOUNT,
+      corporateLei: '5493001KJTIIGC8Y1R12',
+      perTxCapMinor: 50_000_000,
+      dailyCapMinor: 200_000_000,
+      allowedCategoriesMask: 3,
+    });
+
+    const expiryIso = new Date(now.getTime() + 30 * 86_400_000).toISOString();
+    store.subAgents.set('sub-agent-base-01', {
+      agentId: 'sub-agent-base-01',
+      principalAccount: DEFAULT_PRINCIPAL_ACCOUNT,
+      handle: '@sub-agent-base-01',
+      label: 'Market Data Buyer (Base)',
+      badgeId: `${config.contracts.cis8004}:0:101`,
+      chainType: 'evm-secp256k1',
+      chainNamespace: 'eip155:8453',
+      publicKeyHex: '02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5',
+      derivedAddress: '0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf',
+      agentCardUrl: 'https://acme-capital.example/.well-known/sub-agent-base-01.json',
+      agentCardHash: baseCard.metadataHashHex,
+      perTxCapMinor: 50_000_000,
+      dailyCapMinor: 200_000_000,
+      spentTodayMinor: 25_000_000,
+      allowedCategories: 3,
+      categories: ['Market Data', 'Cloud Compute'],
+      status: 'Active',
+      swarmEpoch: 1,
+      expiresAtIso: expiryIso,
+    });
+
+    store.subAgents.set('sub-agent-sol-02', {
+      agentId: 'sub-agent-sol-02',
+      principalAccount: DEFAULT_PRINCIPAL_ACCOUNT,
+      handle: '@sub-agent-sol-02',
+      label: 'Compute Procurement (Solana)',
+      badgeId: `${config.contracts.cis8004}:0:102`,
+      chainType: 'solana-ed25519',
+      chainNamespace: 'solana:devnet',
+      publicKeyHex: 'd75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a',
+      derivedAddress: 'FU6a9c8p3xV3x8K9w7Q4m2N5b1P8r6T9y2W4k3M7s9Lp',
+      agentCardUrl: 'https://acme-capital.example/.well-known/sub-agent-sol-02.json',
+      agentCardHash: solCard.metadataHashHex,
+      perTxCapMinor: 50_000_000,
+      dailyCapMinor: 200_000_000,
+      spentTodayMinor: 40_000_000,
+      allowedCategories: 3,
+      categories: ['Cloud Compute', 'Telemetry API'],
+      status: 'Active',
+      swarmEpoch: 1,
+      expiresAtIso: expiryIso,
+    });
+
+    store.subAgents.set('sub-agent-nordic-01', {
+      agentId: 'sub-agent-nordic-01',
+      principalAccount: SECONDARY_PRINCIPAL_ACCOUNT,
+      handle: '@sub-agent-nordic-01',
+      label: 'Treasury Router (Base)',
+      badgeId: `${config.contracts.cis8004}:0:201`,
+      chainType: 'evm-secp256k1',
+      chainNamespace: 'eip155:8453',
+      publicKeyHex: '03f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9',
+      derivedAddress: '0x2B5AD5c4795c026514f8317c7a215E218DcCD6cF',
+      agentCardUrl: 'https://nordic-treasury.example/.well-known/agent-card.json',
+      agentCardHash: sha256Hex('nordic-agent-card-v1'),
+      perTxCapMinor: 25_000_000,
+      dailyCapMinor: 150_000_000,
+      spentTodayMinor: 0,
+      allowedCategories: 1,
+      categories: ['Market Data'],
+      status: 'Active',
+      swarmEpoch: 1,
+      expiresAtIso: expiryIso,
+    });
+
+    const predicates = [
+      'dob <= 20081123 (18+)',
+      'countryOfResidence in {CH,DE,FR,GB,NL}',
+    ];
+    for (const agent of store.subAgents.values()) {
+      const ses = consentRouter.issueSessionReceipt({
+        principalAccount: agent.principalAccount,
+        agentId: agent.agentId,
+        perTxAutoCapMinor: agent.perTxCapMinor,
+        dailyCapMinor: agent.dailyCapMinor,
+        allowedCategoriesMask: agent.allowedCategories,
+        predicatesVerified: predicates,
+        challengeBlockHash: block.blockHash,
+        ttlSeconds: 86_400,
+      });
+      store.sessions.set(agent.agentId, ses);
+    }
+
+    const settledPayload = '{"telemetry_records":[{"station":"EGLL","visibilityM":9800}]}';
+    const settledSha = sha256Hex(settledPayload);
+    const seedSettled: ManagedEscrowRecord = {
+      orderId: 4091,
+      receiptId: 1,
+      buyerPrincipal: DEFAULT_PRINCIPAL_ACCOUNT,
+      subAgentKeyHex: '02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5',
+      sellerAccount: LEGIT_MERCHANT_ACCOUNT,
+      sellerBadgeId: `${config.contracts.cis8004}:0:104`,
+      sellerDomain: 'acme-data.io',
+      amountMinor: 25_000_000,
+      rail: 'cis2_teurq_escrow',
+      expectedSchemaHash: defaultSchemaHash,
+      requiredFieldMarker: '"telemetry_records":',
+      committedPayloadSha256: settledSha,
+      revealedPayloadSha256: settledSha,
+      lockedAtIso: new Date(now.getTime() - 120_000).toISOString(),
+      deadlineIso: new Date(now.getTime() - 60_000).toISOString(),
+      status: 'Released',
+      lockTxHash: sha256Hex('seed-lock-4091'),
+      settleTxHash: sha256Hex('seed-settle-4091'),
+      settledAtIso: new Date(now.getTime() - 114_000).toISOString(),
+    };
+    const seedExpired: ManagedEscrowRecord = {
+      orderId: 4092,
+      receiptId: 2,
+      buyerPrincipal: DEFAULT_PRINCIPAL_ACCOUNT,
+      subAgentKeyHex: 'd75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a',
+      sellerAccount: BAD_MERCHANT_ACCOUNT,
+      sellerBadgeId: `${config.contracts.cis8004}:0:108`,
+      sellerDomain: 'bad-feed.io',
+      amountMinor: 40_000_000,
+      rail: 'cis2_teurq_escrow',
+      expectedSchemaHash: defaultSchemaHash,
+      requiredFieldMarker: '"telemetry_records":',
+      committedPayloadSha256: sha256Hex('expected-good-payload'),
+      revealedPayloadSha256: null,
+      lockedAtIso: new Date(now.getTime() - 90_000).toISOString(),
+      deadlineIso: new Date(now.getTime() - 10_000).toISOString(),
+      status: 'Locked',
+      lockTxHash: sha256Hex('seed-lock-4092'),
+      settleTxHash: null,
+      settledAtIso: null,
+    };
+    const seedActive: ManagedEscrowRecord = {
+      orderId: 4093,
+      receiptId: 3,
+      buyerPrincipal: DEFAULT_PRINCIPAL_ACCOUNT,
+      subAgentKeyHex: '02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5',
+      sellerAccount: LEGIT_MERCHANT_ACCOUNT,
+      sellerBadgeId: `${config.contracts.cis8004}:0:104`,
+      sellerDomain: 'acme-data.io',
+      amountMinor: 18_000_000,
+      rail: 'cis2_teurq_escrow',
+      expectedSchemaHash: defaultSchemaHash,
+      requiredFieldMarker: '"telemetry_records":',
+      committedPayloadSha256: null,
+      revealedPayloadSha256: null,
+      lockedAtIso: now.toISOString(),
+      deadlineIso: new Date(now.getTime() + 120_000).toISOString(),
+      status: 'Locked',
+      lockTxHash: sha256Hex('seed-lock-4093'),
+      settleTxHash: null,
+      settledAtIso: null,
+    };
+    store.escrows.set(seedSettled.orderId, seedSettled);
+    store.escrows.set(seedExpired.orderId, seedExpired);
+    store.escrows.set(seedActive.orderId, seedActive);
+
+    store.zkReceipts.push({
+      receiptId: 'zk_seed_4091',
+      verifierEndpoint: config.web3IdVerifierUrl,
+      verificationMode: 'local_fallback',
+      challengeHash: sha256Hex('seed-challenge-4091'),
+      challengeBlockHash: block.blockHash,
+      challengeBlockHeight: block.blockHeight,
+      statementHash: sha256Hex('seed-statement-v1'),
+      presentationSha256: sha256Hex('seed-presentation-4091'),
+      predicatesVerified: predicates,
+      rawPiiStored: false,
+      verifiedAtIso: new Date(now.getTime() - 122_000).toISOString(),
+    });
+
+    store.blockedSybilByBadge.set(`${config.contracts.cis8004}:0:104`, 0);
+
+    store.recordAudit({
+      eventId: 'evt_seed_01',
+      principalAccount: DEFAULT_PRINCIPAL_ACCOUNT,
+      category: 'DELEGATION',
+      summary: 'Registered @sub-agent-base-01 (Base secp256k1) with €50.00 auto-spend cap',
+      txHash: sha256Hex('seed-reg-base-01'),
+      payload: { agentId: 'sub-agent-base-01', perTxCapMinor: 50_000_000, dailyCapMinor: 200_000_000 },
+      createdAtIso: new Date(now.getTime() - 300_000).toISOString(),
+    });
+    store.recordAudit({
+      eventId: 'evt_seed_02',
+      principalAccount: DEFAULT_PRINCIPAL_ACCOUNT,
+      category: 'ESCROW',
+      summary: 'Settled Order #4091 (€25.00 tEURQ) to acme-data.io after on-chain SHA-256 reveal',
+      txHash: seedSettled.settleTxHash,
+      payload: { orderId: 4091, amountMinor: 25_000_000, payloadSha256: settledSha },
+      createdAtIso: new Date(now.getTime() - 114_000).toISOString(),
+    });
+
+    store.handshakes.push({
+      traceId: 'tr_4091',
+      orderRef: 'ord_4091',
+      orderId: 4091,
+      principalAccount: DEFAULT_PRINCIPAL_ACCOUNT,
+      agentHandle: '@sub-agent-base-01',
+      merchantDomain: 'acme-data.io',
+      amountMinor: 25_000_000,
+      currency: 'tEURQ',
+      status: 'SETTLED',
+      steps: [
+        {
+          step: 'domain',
+          label: 'Merchant Domain Verified',
+          status: 'passed',
+          detail: 'acme-data.io matched signed /.well-known/concordium-domain.json and CIS-8004 #104',
+          proof: { badgeId: `${config.contracts.cis8004}:0:104`, preimageSha256: sha256Hex('acme-manifest') },
+        },
+        {
+          step: 'eligibility',
+          label: 'Eligibility Checked (Zero PII)',
+          status: 'passed',
+          detail: 'Verified Adult 18+ · UK/EU Resident via Standing ZK Session Receipt',
+          proof: { blockHash: block.blockHash, rawPiiStored: 'false' },
+        },
+        {
+          step: 'escrow',
+          label: 'Safe-Deposit Locked',
+          status: 'passed',
+          detail: 'Locked €25.00 tEURQ in clearance_escrow (60s SLA window, €0.00 user gas)',
+          proof: { lockTxHash: seedSettled.lockTxHash },
+        },
+        {
+          step: 'reveal',
+          label: 'Payload Revealed & Settled',
+          status: 'passed',
+          detail: 'On-chain SHA-256 verified and €25.00 tEURQ released to acme-data.io',
+          proof: { payloadSha256: settledSha, settleTxHash: seedSettled.settleTxHash! },
+        },
+      ],
+      createdAtIso: new Date(now.getTime() - 114_000).toISOString(),
+    });
+  };
+
+  seed();
+
+  const emitSse = (type: string, data: Record<string, unknown>) => {
+    const evt: SseEvent = { type, timestamp: new Date().toISOString(), data };
+    events.emit('event', evt);
+  };
+
+  const logAudit = (entry: Omit<AuditEventRecord, 'eventId' | 'createdAtIso'>): AuditEventRecord => {
+    const full: AuditEventRecord = {
+      ...entry,
+      eventId: `evt_${randomUUID().slice(0, 10)}`,
+      createdAtIso: new Date().toISOString(),
+    };
+    store.recordAudit(full);
+    if (pgMirror) {
+      void pgMirror.appendAuditEvent(full);
+    }
+    return full;
+  };
+
+  return {
+    config,
+    store,
+    pgMirror,
+    simulator,
+    registry,
+    domainVerifier,
+    zkVerifier,
+    consentRouter,
+    sponsor,
+    lockProvider,
+    nullifierService,
+    dossierExporter,
+    merchants,
+    keys,
+    events,
+    emitSse,
+    logAudit,
+    resetDemoState: seed,
+    getPrincipalOrDefault(account?: string) {
+      if (account && store.principals.has(account)) return account;
+      return DEFAULT_PRINCIPAL_ACCOUNT;
+    },
+  };
+}
