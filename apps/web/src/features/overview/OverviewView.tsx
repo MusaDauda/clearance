@@ -36,6 +36,7 @@ export function OverviewView({
   auditEvents,
   onNavigate,
   onChanged,
+  testnetPilot = false,
 }: {
   telemetry?: TelemetryResponse;
   handshakes: HandshakeTrace[];
@@ -43,6 +44,7 @@ export function OverviewView({
   auditEvents: AuditEventItem[];
   onNavigate: (next: RoutePath) => void;
   onChanged: () => void;
+  testnetPilot?: boolean;
 }) {
   const consensusQuery = useQuery({
     queryKey: ['console', 'chain-consensus'],
@@ -50,6 +52,12 @@ export function OverviewView({
   });
 
   const wallet = useConcordiumWallet();
+  const walletAddress = wallet.accountAddress;
+  const testnetBalance = useQuery({
+    queryKey: ['overview', 'testnet-teurq', walletAddress],
+    queryFn: () => api.teurqBalance(walletAddress!),
+    enabled: testnetPilot && Boolean(walletAddress),
+  });
   const [anchorBusy, setAnchorBusy] = useState(false);
   const [anchorStatus, setAnchorStatus] = useState<{
     variant: 'success' | 'info' | 'error';
@@ -141,6 +149,49 @@ export function OverviewView({
     } finally {
       setAnchorBusy(false);
     }
+  }
+
+  if (testnetPilot) {
+    return (
+      <div className="space-y-6">
+        <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-5">
+          <div className="space-y-1.5">
+            <Badge variant={consensus?.live ? 'success' : 'info'}>Concordium Testnet</Badge>
+            <h2 className="font-serif-editorial text-3xl text-foreground">Executive Overview</h2>
+          </div>
+          <div className="flex gap-2">
+            {!walletAddress && <Button variant="outline" onClick={handleConnectWallet}>Connect Testnet wallet</Button>}
+            <Button onClick={() => onNavigate('/treasury')}>Open Treasury</Button>
+          </div>
+        </div>
+        {anchorStatus && (
+          <Alert variant={anchorStatus.variant}>
+            <AlertTitle>{anchorStatus.title}</AlertTitle>
+            <AlertDescription>{anchorStatus.detail}</AlertDescription>
+          </Alert>
+        )}
+        <div className="grid gap-4 md:grid-cols-2">
+          <Card>
+            <CardHeader><CardTitle>Latest finalized block</CardTitle></CardHeader>
+            <CardPanel>
+              <p className="text-xl text-foreground">
+                {consensus?.live ? `#${consensus.lastFinalizedBlockHeight.toLocaleString()}` : consensusQuery.isPending ? 'Checking Testnet…' : 'Testnet node unavailable'}
+              </p>
+              {consensus?.live && <p className="mt-2 break-all font-mono text-xs text-muted-foreground">{consensus.lastFinalizedBlock}</p>}
+            </CardPanel>
+          </Card>
+          <Card>
+            <CardHeader><CardTitle>Wallet tEURQ balance</CardTitle></CardHeader>
+            <CardPanel className="text-xl text-foreground">
+              {!walletAddress ? 'Connect a wallet to see its balance' : testnetBalance.data
+                ? formatEurMinor(Number(testnetBalance.data.balanceMinor), 'tEURQ')
+                : testnetBalance.isPending ? 'Checking balance…' : 'Balance unavailable'}
+            </CardPanel>
+          </Card>
+        </div>
+        <p className="text-sm text-muted-foreground">Agent activity, approvals, and settlement totals are still being connected to Testnet.</p>
+      </div>
+    );
   }
 
   const cashflowVals =

@@ -191,9 +191,6 @@ function ClearanceApplication() {
     staleTime: 60_000,
   });
   const isTestnetPilot = serviceHealth.data?.mode === 'testnet';
-  useEffect(() => {
-    if (isTestnetPilot && route === '/overview') navigate('/treasury');
-  }, [isTestnetPilot, navigate, route]);
 
   const resolvedPrincipal =
     activePrincipal || telemetryQuery.data?.principal.principalAccount || '';
@@ -330,11 +327,11 @@ function ClearanceApplication() {
   }
 
   const consoleRoute = route as ConsoleRoutePath;
-  const pilotTreasury = consoleRoute === '/treasury' && isTestnetPilot;
+  const pilotPage = isTestnetPilot && (consoleRoute === '/treasury' || consoleRoute === '/overview');
   const effectiveOpState: OperationalState =
     opState !== 'live'
       ? opState
-      : pilotTreasury
+      : pilotPage
         ? 'live'
         : telemetryQuery.isError
           ? 'error'
@@ -370,6 +367,7 @@ function ClearanceApplication() {
         >
           {consoleRoute === '/overview' && (
             <OverviewView
+              testnetPilot={isTestnetPilot}
               telemetry={telemetryQuery.data}
               handshakes={topologyQuery.data?.recentHandshakes ?? []}
               escalations={escalationsQuery.data?.escalations ?? []}

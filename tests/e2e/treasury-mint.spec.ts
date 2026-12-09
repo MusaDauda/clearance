@@ -1,5 +1,21 @@
 import { expect, test } from '@playwright/test';
 
+test('public Testnet Overview loads chain data when sandbox telemetry is unavailable', async ({ page }) => {
+  await page.route('**/health/live', route => route.fulfill({ json: { status: 'ok', mode: 'testnet' } }));
+  await page.route('**/api/v1/telemetry*', route => route.fulfill({
+    status: 404,
+    json: { code: 'TESTNET_ROUTE_UNAVAILABLE' },
+  }));
+  await page.route('**/api/v1/chain/consensus', route => route.fulfill({ json: {
+    live: true, lastFinalizedBlockHeight: 123456, lastFinalizedBlock: 'a'.repeat(64),
+  } }));
+
+  await page.goto('/overview');
+  await expect(page.getByText('#123,456')).toBeVisible();
+  await expect(page.getByText('Wallet tEURQ balance')).toBeVisible();
+  await expect(page).toHaveURL(/\/overview$/);
+});
+
 test('Treasury sends a typed update and reports success after finality', async ({ page }) => {
   const address = '3BA2fsHsRn1Yn7y4eL44Dw97XuZWEZKBohDfRUxabf8nLRQzbY';
   const txHash = 'aa'.repeat(32);
