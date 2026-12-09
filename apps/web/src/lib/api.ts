@@ -1,10 +1,42 @@
-export type RoutePath =
+export type PublicRoutePath =
+  | '/'
+  | '/home'
+  | '/product'
+  | '/product/firewall'
+  | '/product/gateway'
+  | '/product/web3id'
+  | '/enterprise'
+  | '/pricing'
+  | '/customers/nordic-clearing'
+  | '/company'
+  | '/contact'
+  | '/trust'
+  | '/status'
+  | '/docs'
+  | '/support'
+  | '/legal/terms'
+  | '/legal/privacy'
+  | '/legal/dpa'
+  | '/legal/compliance'
+  | '/legal/sla'
+  | '/legal/aup'
+  | '/signin';
+
+export type ConsoleRoutePath =
+  | '/overview'
+  | '/treasury'
   | '/onboarding'
   | '/command'
+  | '/approvals'
+  | '/gateway'
   | '/escrow'
   | '/reputation'
   | '/red-team'
-  | '/compliance';
+  | '/developers'
+  | '/compliance'
+  | '/settings';
+
+export type RoutePath = PublicRoutePath | ConsoleRoutePath;
 
 export type OperationalState =
   | 'live'
@@ -535,4 +567,567 @@ export const api = {
       '/api/v1/compliance/verify',
       bundle,
     ),
+  leiCredentials: (principal?: string) =>
+    getJson<{
+      credential: {
+        credentialId: string;
+        corporateLei: string;
+        entityName: string;
+        jurisdiction: string;
+        issuedAtIso: string;
+        expiresAtIso: string;
+        payloadSha256: string;
+        signatureHex: string;
+        verifiableCredential: Record<string, unknown>;
+      } | null;
+    }>(`/api/v1/lei/credentials${principal ? `?principal=${encodeURIComponent(principal)}` : ''}`),
+  treasury: (principal?: string) =>
+    getJson<TreasuryOverviewResponse>(
+      `/api/v1/treasury${principal ? `?principal=${encodeURIComponent(principal)}` : ''}`,
+    ),
+  createInstrument: (body: {
+    principalAccount?: string;
+    label: string;
+    assignedAgentHandle?: string;
+    rail?: 'cis2_teurq_escrow' | 'plt_direct' | 'native_ccd_escrow';
+    perTxLimitMinor: number;
+    monthlyLimitMinor: number;
+    allowedCategories?: string[];
+  }) => postJson<{ instrument?: SpendInstrumentItem; message?: string }>('/api/v1/treasury/instruments', body),
+  updateInstrument: (
+    instrumentId: string,
+    body: { status?: 'Active' | 'Frozen'; perTxLimitMinor?: number; monthlyLimitMinor?: number },
+  ) =>
+    patchJson<{ instrument?: SpendInstrumentItem; message?: string }>(
+      `/api/v1/treasury/instruments/${encodeURIComponent(instrumentId)}`,
+      body,
+    ),
+  updateSweepPolicy: (body: {
+    principalAccount?: string;
+    enabled?: boolean;
+    targetReserveMinor?: number;
+    sweepThresholdMinor?: number;
+    schedule?: 'HOURLY' | 'EOD_1700_CET' | 'MANUAL';
+  }) => patchJson<{ sweepPolicy: SweepPolicyItem }>('/api/v1/treasury/sweep', body),
+  policies: (principal?: string) =>
+    getJson<PoliciesResponse>(
+      `/api/v1/policies${principal ? `?principal=${encodeURIComponent(principal)}` : ''}`,
+    ),
+  createPolicyRule: (body: {
+    principalAccount?: string;
+    name: string;
+    minAmountMinor: number;
+    maxAmountMinor?: number | null;
+    categories?: string[];
+    action: 'AUTO_APPROVE_ZK' | 'REQUIRE_HUMAN_402' | 'HARD_BLOCK';
+    approverRole?: string;
+  }) => postJson<{ rule?: SpendPolicyRuleItem; message?: string }>('/api/v1/policies/rules', body),
+  updateFirewallRule: (
+    ruleId: string,
+    body: { enforcement?: 'ENFORCED' | 'SHADOW'; expression?: string },
+  ) =>
+    patchJson<{ rule: FirewallRuleItem }>(
+      `/api/v1/policies/firewall/${encodeURIComponent(ruleId)}`,
+      body,
+    ),
+  backtestPolicies: (body: {
+    principalAccount?: string;
+    candidateAutoSpendCapMinor: number;
+    candidateDailyCapMinor: number;
+    allowedCountries?: string[];
+  }) => postJson<PolicyBacktestResult>('/api/v1/policies/backtest', body),
+  merchants: () => getJson<{ merchants: MerchantCatalogItem[] }>('/api/v1/merchants'),
+  registerMerchant: (body: {
+    domain: string;
+    displayName: string;
+    category?: 'Market Data' | 'Cloud Compute' | 'Energy Grid' | 'Telemetry API';
+    jurisdiction?: string;
+    corporateLei: string;
+    defaultSkuTitle?: string;
+    defaultSkuPriceMinor?: number;
+  }) => postJson<{ profile?: MerchantCatalogItem; message?: string }>('/api/v1/merchants/register', body),
+  validateManifest: (body: { domain: string; manifestJson?: string }) =>
+    postJson<ManifestValidationResult>('/api/v1/merchants/validate-manifest', body),
+  systemStatus: () => getJson<SystemStatusResponse>('/api/v1/status'),
+  developerKeys: (principal?: string) =>
+    getJson<{ keys: DeveloperApiKeyItem[] }>(
+      `/api/v1/developers/keys${principal ? `?principal=${encodeURIComponent(principal)}` : ''}`,
+    ),
+  createDeveloperKey: (body: {
+    principalAccount?: string;
+    name: string;
+    environment?: 'live' | 'test';
+    scopes?: string[];
+  }) =>
+    postJson<{ key?: DeveloperApiKeyItem; secretKey?: string; message?: string }>(
+      '/api/v1/developers/keys',
+      body,
+    ),
+  revokeDeveloperKey: (keyId: string) =>
+    postJson<{ key: DeveloperApiKeyItem }>(`/api/v1/developers/keys/${encodeURIComponent(keyId)}/revoke`),
+  developerLogs: (principal?: string) =>
+    getJson<{ logs: ApiRequestLogItem[] }>(
+      `/api/v1/developers/logs${principal ? `?principal=${encodeURIComponent(principal)}` : ''}`,
+    ),
+  developerWebhooks: (principal?: string) =>
+    getJson<{ endpoints: WebhookEndpointItem[]; outbox: WebhookOutboxItem[] }>(
+      `/api/v1/developers/webhooks${principal ? `?principal=${encodeURIComponent(principal)}` : ''}`,
+    ),
+  replayWebhook: (outboxId: string) =>
+    postJson<{ replayed: boolean; httpStatus: number; outbox: WebhookOutboxItem }>(
+      `/api/v1/developers/webhooks/${encodeURIComponent(outboxId)}/replay`,
+    ),
+  supportCases: (principal?: string) =>
+    getJson<{ cases: SupportCaseItem[] }>(
+      `/api/v1/support/cases${principal ? `?principal=${encodeURIComponent(principal)}` : ''}`,
+    ),
+  createSupportCase: (body: {
+    principalAccount?: string;
+    severity?: 'P1' | 'P2' | 'P3' | 'P4';
+    category?: SupportCaseItem['category'];
+    subject: string;
+    description: string;
+    requesterEmail: string;
+    diagnosticRef?: string;
+  }) => postJson<{ supportCase?: SupportCaseItem; message?: string }>('/api/v1/support/cases', body),
+  submitContact: (body: {
+    fullName: string;
+    workEmail: string;
+    companyName: string;
+    corporateLei?: string;
+    monthlyVolumeBand?: string;
+    message?: string;
+  }) => postJson<{ inquiry?: { inquiryId: string }; message?: string }>('/api/v1/contact', body),
+  organization: (principal?: string) =>
+    getJson<OrganizationResponse>(
+      `/api/v1/organization${principal ? `?principal=${encodeURIComponent(principal)}` : ''}`,
+    ),
+  updateOrganization: (body: Partial<OrganizationResponse['settings']> & { principalAccount?: string }) =>
+    patchJson<{ settings: OrganizationResponse['settings'] }>('/api/v1/organization', body),
+  inviteTeamMember: (body: {
+    principalAccount?: string;
+    fullName: string;
+    email: string;
+    role: TeamMemberItem['role'];
+  }) => postJson<{ member?: TeamMemberItem; message?: string }>('/api/v1/organization/members', body),
+  billing: (principal?: string) =>
+    getJson<BillingResponse>(
+      `/api/v1/billing${principal ? `?principal=${encodeURIComponent(principal)}` : ''}`,
+    ),
+  chainConsensus: () => getJson<LiveConsensusInfo>('/api/v1/chain/consensus'),
+  chainAccount: (address: string) =>
+    getJson<LiveAccountInfo>(`/api/v1/chain/account/${encodeURIComponent(address)}`),
+  chainTx: (txHash: string) =>
+    getJson<LiveTxInfo>(`/api/v1/chain/tx/${encodeURIComponent(txHash)}`),
+  chainPrepareTx: (body: {
+    senderAddress: string;
+    sponsorAddress?: string;
+    useServerSponsor?: boolean;
+    kind: 'register_data' | 'update_contract';
+    anchorTag?: string;
+    anchorPayload?: Record<string, unknown>;
+    contractIndex?: number;
+    contractSubindex?: number;
+    receiveName?: string;
+    parameterHex?: string;
+    amountMicroCcd?: number;
+    maxEnergy?: number;
+  }) => postJson<{ prepared?: PreparedChainTx; message?: string }>('/api/v1/chain/prepare-tx', body),
+  chainBroadcast: (body: {
+    principalAccount?: string;
+    signableJson: string;
+    senderPrivateKeyHex?: string;
+    summary?: string;
+  }) =>
+    postJson<{ txHash?: string; ccdscanUrl?: string; code?: string; message?: string }>(
+      '/api/v1/chain/broadcast',
+      body,
+    ),
+  chainRecordWalletTx: (body: {
+    principalAccount?: string;
+    walletAddress: string;
+    txHash: string;
+    actionLabel: string;
+  }) => postJson<{ ccdscanUrl?: string; message?: string }>('/api/v1/chain/record-wallet-tx', body),
 };
+
+export interface LiveConsensusInfo {
+  live: boolean;
+  network: 'testnet' | 'mainnet';
+  grpcEndpoint: string;
+  protocolVersion: string;
+  genesisBlock: string;
+  lastFinalizedBlock: string;
+  lastFinalizedBlockHeight: number;
+  bestBlock: string;
+  pltTokens: string[];
+  identityProviders: Array<{ id: number; name: string }>;
+  ccdscanBaseUrl: string;
+  fetchedAtIso: string;
+  fallbackReason?: string;
+}
+
+export interface LiveAccountInfo {
+  validFormat: boolean;
+  foundOnChain: boolean;
+  address: string;
+  network: 'testnet' | 'mainnet';
+  totalMicroCcd: string;
+  availableMicroCcd: string;
+  stakedMicroCcd: string;
+  nextNonce: number;
+  credentialsCount: number;
+  ccdscanUrl: string;
+  note?: string;
+}
+
+export interface LiveTxInfo {
+  foundOnChain: boolean;
+  txHash: string;
+  status: 'received' | 'committed' | 'finalized' | 'not_found';
+  blockHashes: string[];
+  costMicroCcd: string | null;
+  summary: string;
+  ccdscanUrl: string;
+}
+
+export interface PreparedChainTx {
+  protocolVersion: '10';
+  network: 'testnet' | 'mainnet';
+  sponsored: boolean;
+  senderAddress: string;
+  sponsorAddress: string | null;
+  nonce: number;
+  onChainAccountFound: boolean;
+  anchorDigestHex: string;
+  dataHex: string;
+  signableJson: string;
+  browserWalletRequest: {
+    type: 'RegisterData' | 'Update';
+    payload: Record<string, unknown>;
+  };
+  ccdscanAccountUrl: string;
+}
+
+export interface SpendInstrumentItem {
+  instrumentId: string;
+  principalAccount: string;
+  label: string;
+  assignedAgentHandle: string;
+  rail: 'cis2_teurq_escrow' | 'plt_direct' | 'native_ccd_escrow';
+  perTxLimitMinor: number;
+  monthlyLimitMinor: number;
+  spentMonthMinor: number;
+  allowedCategories: string[];
+  status: 'Active' | 'Frozen';
+  createdAtIso: string;
+}
+
+export interface SweepPolicyItem {
+  principalAccount: string;
+  enabled: boolean;
+  targetReserveMinor: number;
+  sweepThresholdMinor: number;
+  custodianName: string;
+  custodianIbanMasked: string;
+  settlementRail: 'EURQ_PLT' | 'SEPA_INSTANT';
+  schedule: 'HOURLY' | 'EOD_1700_CET' | 'MANUAL';
+  lastSweepAtIso: string;
+}
+
+export interface TreasuryOverviewResponse {
+  principalAccount: string;
+  entityName: string;
+  corporateLei: string;
+  balances: {
+    eurqPltReserveMinor: number;
+    teurqCis2AvailableMinor: number;
+    totalTreasuryEurMinor: number;
+    lockedEscrowMinor: number;
+    settledVolumeMinor: number;
+    refundedVolumeMinor: number;
+    sponsorRemainingCcd: number;
+    sponsorCapacityCcd: number;
+  };
+  instruments: SpendInstrumentItem[];
+  sweepPolicy: SweepPolicyItem | null;
+  movements: Array<{
+    movementId: string;
+    orderId: number | null;
+    direction: 'INFLOW' | 'OUTFLOW';
+    rail: string;
+    counterparty: string;
+    amountMinor: number;
+    currency: 'tEURQ' | 'EURQ';
+    status: string;
+    txHash: string | null;
+    timestampIso: string;
+  }>;
+  statements: Array<{
+    statementId: string;
+    periodLabel: string;
+    openingMinor: number;
+    inflowsMinor: number;
+    outflowsMinor: number;
+    closingMinor: number;
+    merkleRootHex: string;
+    reconciled: boolean;
+  }>;
+}
+
+export interface SpendPolicyRuleItem {
+  ruleId: string;
+  principalAccount: string;
+  name: string;
+  priority: number;
+  minAmountMinor: number;
+  maxAmountMinor: number | null;
+  categories: string[];
+  action: 'AUTO_APPROVE_ZK' | 'REQUIRE_HUMAN_402' | 'HARD_BLOCK';
+  approverRole: string;
+  enabled: boolean;
+  updatedAtIso: string;
+}
+
+export interface FirewallRuleItem {
+  ruleId: string;
+  title: string;
+  category: string;
+  expression: string;
+  httpRejectionCode: string;
+  enforcement: 'ENFORCED' | 'SHADOW';
+  hits30d: number;
+  lastTriggeredIso: string;
+}
+
+export interface PoliciesResponse {
+  principalAccount: string;
+  autoSpendCapMinor: number;
+  dailySwarmCapMinor: number;
+  minimumAgeYears: number;
+  allowedCountries: string[];
+  spendRules: SpendPolicyRuleItem[];
+  jurisdictionMatrix: Array<{
+    code: string;
+    name: string;
+    regime: string;
+    allowed: boolean;
+    requiresAge18Zk: boolean;
+  }>;
+  firewallRules: FirewallRuleItem[];
+}
+
+export interface PolicyBacktestResult {
+  windowDays: number;
+  candidateAutoSpendCapMinor: number;
+  candidateDailyCapMinor: number;
+  sampleSize: number;
+  autoApprovedCount: number;
+  escalatedToHumanCount: number;
+  blockedCount: number;
+  autoApprovalRatePct: number;
+  simulatedLatencyP99Ms: number;
+  breakdown: Array<{
+    label: string;
+    domain: string;
+    jurisdiction: string;
+    amountMinor: number;
+    occurrences: number;
+    outcome: 'AUTO_APPROVED' | 'ESCALATED_402' | 'BLOCKED';
+  }>;
+}
+
+export interface MerchantCatalogItem {
+  domain: string;
+  displayName: string;
+  category: string;
+  jurisdiction: string;
+  corporateLei: string;
+  badgeId: string;
+  verified: boolean;
+  uptime90dPct: number;
+  medianRevealMs: number;
+  settled30dMinor: number;
+  manifestExpiresAt: string | null;
+  publicKeyHex: string | null;
+  skus: Array<{
+    skuId: string;
+    title: string;
+    unitPriceMinor: number;
+    currency: 'tEURQ' | 'EURQ';
+    settlementRail: 'cis2_teurq_escrow' | 'plt_direct';
+    slaSeconds: number;
+    schemaMarker: string;
+  }>;
+}
+
+export interface ManifestValidationResult {
+  valid: boolean;
+  domain: string;
+  code: string;
+  latencyMs: number;
+  manifestPreimageSha256?: string;
+  checks: Array<{
+    id: string;
+    label: string;
+    passed: boolean;
+    detail: string;
+  }>;
+}
+
+export interface SystemStatusResponse {
+  overallStatus: string;
+  network: string;
+  latestBlockHeight: number;
+  latestBlockHash: string;
+  finalitySeconds: number;
+  updatedAtIso: string;
+  subsystems: Array<{
+    id: string;
+    name: string;
+    status: string;
+    uptime90dPct: number;
+    latencyMs: number;
+    detail: string;
+  }>;
+  contracts: Array<{
+    name: string;
+    address: string;
+    standard: string;
+    wasmModuleSha256: string;
+    auditFirm: string;
+    status: string;
+  }>;
+}
+
+export interface DeveloperApiKeyItem {
+  keyId: string;
+  principalAccount: string;
+  name: string;
+  prefix: string;
+  environment: 'live' | 'test';
+  scopes: string[];
+  status: 'Active' | 'Revoked';
+  lastUsedIso: string | null;
+  createdAtIso: string;
+}
+
+export interface WebhookEndpointItem {
+  endpointId: string;
+  principalAccount: string;
+  url: string;
+  signingSecretMasked: string;
+  subscribedEvents: string[];
+  status: 'Active' | 'Paused';
+  successRatePct: number;
+  createdAtIso: string;
+}
+
+export interface WebhookOutboxItem {
+  outboxId: string;
+  eventType: string;
+  deliveryStatus: string;
+  payloadSha256: string;
+  summary: string;
+  createdAtIso: string;
+  replayedCount?: number;
+  lastAttemptIso?: string;
+}
+
+export interface ApiRequestLogItem {
+  logId: string;
+  method: string;
+  path: string;
+  statusCode: number;
+  latencyMs: number;
+  principalAccount: string;
+  traceRef: string;
+  summary: string;
+  createdAtIso: string;
+}
+
+export interface SupportCaseItem {
+  caseId: string;
+  principalAccount: string;
+  severity: 'P1' | 'P2' | 'P3' | 'P4';
+  category: 'Domain Verification' | '402 Escalation' | 'Escrow SLA' | 'Protocol 10 Sponsor' | 'Compliance Dossier';
+  subject: string;
+  description: string;
+  requesterEmail: string;
+  diagnosticRef: string;
+  status: 'Open' | 'Investigating' | 'Resolved';
+  slaTargetMinutes: number;
+  createdAtIso: string;
+}
+
+export interface TeamMemberItem {
+  memberId: string;
+  principalAccount: string;
+  fullName: string;
+  email: string;
+  role: 'Treasury Principal' | 'Policy Architect' | 'Security Auditor' | 'Developer';
+  mfaMethod: string;
+  status: 'Active' | 'Invited';
+  joinedAtIso: string;
+}
+
+export interface OrganizationResponse {
+  settings: {
+    principalAccount: string;
+    legalEntityName: string;
+    corporateLei: string;
+    jurisdiction: string;
+    samlSsoEnabled: boolean;
+    samlIdpEntityId: string;
+    scimDirectorySync: boolean;
+    hardwarePasskeyRequired: boolean;
+    dualControlThresholdMinor: number;
+    dossierRetentionYears: number;
+    updatedAtIso: string;
+  };
+  members: TeamMemberItem[];
+  operatorSummary: {
+    verifiedEntitiesCount: number;
+    activeSwarmAgentsGlobal: number;
+    sponsorPoolCcd: number;
+    principals: Array<{
+      principalAccount: string;
+      entityName: string;
+      corporateLei: string;
+      jurisdiction: string;
+      swarmEpoch: number;
+      globalKillSwitch: boolean;
+      teurqBalanceMinor: number;
+    }>;
+  };
+}
+
+export interface BillingResponse {
+  plan: {
+    tierId: string;
+    name: string;
+    monthlyBaseMinor: number;
+    takeRateBps: number;
+    includedSponsoredGasTx: number;
+    maxSubAgents: number;
+    dossierRetentionYears: number;
+  };
+  currentPeriod: {
+    periodLabel: string;
+    settledVolumeMinor: number;
+    meteredFeeMinor: number;
+    sponsoredTransactionsCount: number;
+    userGasPaidEurMinor: number;
+  };
+  invoices: Array<{
+    invoiceId: string;
+    periodLabel: string;
+    planName: string;
+    baseFeeMinor: number;
+    meteredClearingFeeMinor: number;
+    sponsoredGasCreditMinor: number;
+    totalMinor: number;
+    status: 'Paid' | 'Open';
+    issuedAtIso: string;
+  }>;
+}

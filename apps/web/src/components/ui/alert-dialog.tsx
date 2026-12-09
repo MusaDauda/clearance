@@ -9,12 +9,12 @@ export const AlertDialogClose = BaseAlertDialog.Close;
 export function AlertDialogPopup({ className, children, ...props }: BaseAlertDialog.Popup.Props) {
   return (
     <BaseAlertDialog.Portal>
-      <BaseAlertDialog.Backdrop className="fixed inset-0 z-50 bg-black/65 backdrop-blur-[2px]" />
+      <BaseAlertDialog.Backdrop className="fixed inset-0 z-50 bg-black/55" />
       <BaseAlertDialog.Popup
         data-slot="alert-dialog-popup"
         className={cn(
           'fixed left-1/2 top-1/2 z-50 flex w-[min(94vw,34rem)] -translate-x-1/2 -translate-y-1/2 flex-col',
-          'rounded-xl border border-destructive/40 bg-popover text-popover-foreground shadow-2xl',
+          'rounded-[4px] border border-critical-border bg-popover text-popover-foreground shadow-2xl',
           className,
         )}
         {...props}
@@ -29,7 +29,7 @@ export function AlertDialogHeader({ className, ...props }: React.HTMLAttributes<
   return (
     <div
       data-slot="alert-dialog-header"
-      className={cn('flex flex-col gap-1.5 px-5 pt-5 pb-3', className)}
+      className={cn('flex flex-col gap-1.5 border-b border-border px-5 py-4', className)}
       {...props}
     />
   );
@@ -60,7 +60,7 @@ export function AlertDialogFooter({ className, ...props }: React.HTMLAttributes<
     <div
       data-slot="alert-dialog-footer"
       className={cn(
-        'flex flex-col-reverse gap-2 border-t border-border bg-muted/30 px-5 py-3 sm:flex-row sm:justify-end rounded-b-xl',
+        'flex flex-col-reverse gap-2 border-t border-border bg-secondary/50 px-5 py-3 sm:flex-row sm:justify-end',
         className,
       )}
       {...props}

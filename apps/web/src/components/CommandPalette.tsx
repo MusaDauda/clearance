@@ -1,15 +1,22 @@
 import { useMemo, useState } from 'react';
 import {
+  ArrowLeftRight,
+  CheckSquare,
+  Code2,
   Coins,
   FileCheck2,
   Flame,
+  Globe,
+  LayoutGrid,
   OctagonAlert,
   Plus,
   RefreshCw,
   Search,
+  Settings,
   ShieldCheck,
   Terminal,
   Vault,
+  Wallet,
   Wand2,
 } from 'lucide-react';
 import type { RoutePath } from '@/lib/api';
@@ -26,7 +33,7 @@ import { Input } from '@/components/ui/field';
 interface PaletteAction {
   readonly id: string;
   readonly label: string;
-  readonly group: 'Navigate' | 'Actions';
+  readonly group: 'Console' | 'Company' | 'Actions';
   readonly hint: string;
   readonly icon: typeof Terminal;
   readonly run: () => void;
@@ -53,54 +60,25 @@ export function CommandPalette({
 
   const actions = useMemo<PaletteAction[]>(() => {
     const items: PaletteAction[] = [
-      {
-        id: 'nav-command',
-        label: 'Command Center & x402 Inspector',
-        group: 'Navigate',
-        hint: '/command',
-        icon: Terminal,
-        run: () => onNavigate('/command'),
-      },
-      {
-        id: 'nav-onboarding',
-        label: 'Onboarding & House Rules',
-        group: 'Navigate',
-        hint: '/onboarding',
-        icon: Wand2,
-        run: () => onNavigate('/onboarding'),
-      },
-      {
-        id: 'nav-escrow',
-        label: 'Commit-Reveal Escrow Vault',
-        group: 'Navigate',
-        hint: '/escrow',
-        icon: Vault,
-        run: () => onNavigate('/escrow'),
-      },
-      {
-        id: 'nav-reputation',
-        label: 'Sybil-Proof Reputation Ledger',
-        group: 'Navigate',
-        hint: '/reputation',
-        icon: ShieldCheck,
-        run: () => onNavigate('/reputation'),
-      },
-      {
-        id: 'nav-red-team',
-        label: 'Red-Team Firewall Arena',
-        group: 'Navigate',
-        hint: '/red-team',
-        icon: Flame,
-        run: () => onNavigate('/red-team'),
-      },
-      {
-        id: 'nav-compliance',
-        label: 'Article 12 Regulator Dossier',
-        group: 'Navigate',
-        hint: '/compliance',
-        icon: FileCheck2,
-        run: () => onNavigate('/compliance'),
-      },
+      { id: 'nav-overview', label: 'Executive Overview', group: 'Console', hint: '/overview', icon: LayoutGrid, run: () => onNavigate('/overview') },
+      { id: 'nav-treasury', label: 'Multi-Currency Treasury & Spend Instruments', group: 'Console', hint: '/treasury', icon: Wallet, run: () => onNavigate('/treasury') },
+      { id: 'nav-command', label: 'Swarm Command Center & CIS-8 Delegation', group: 'Console', hint: '/command', icon: Terminal, run: () => onNavigate('/command') },
+      { id: 'nav-approvals', label: '402 Approvals Inbox & Spend Rules', group: 'Console', hint: '/approvals', icon: CheckSquare, run: () => onNavigate('/approvals') },
+      { id: 'nav-gateway', label: 'x402 Gateway & Verified Merchants', group: 'Console', hint: '/gateway', icon: ArrowLeftRight, run: () => onNavigate('/gateway') },
+      { id: 'nav-escrow', label: 'Commit-Reveal Escrow Vault', group: 'Console', hint: '/escrow', icon: Vault, run: () => onNavigate('/escrow') },
+      { id: 'nav-reputation', label: 'Sybil-Proof Reputation Ledger', group: 'Console', hint: '/reputation', icon: ShieldCheck, run: () => onNavigate('/reputation') },
+      { id: 'nav-red-team', label: 'Red-Team Firewall Arena', group: 'Console', hint: '/red-team', icon: Flame, run: () => onNavigate('/red-team') },
+      { id: 'nav-developers', label: 'Developer Workbench, Gas Sponsor & Keys', group: 'Console', hint: '/developers', icon: Code2, run: () => onNavigate('/developers') },
+      { id: 'nav-compliance', label: 'Article 12 Regulator Dossier', group: 'Console', hint: '/compliance', icon: FileCheck2, run: () => onNavigate('/compliance') },
+      { id: 'nav-onboarding', label: 'Corporate LEI Onboarding & Faucet', group: 'Console', hint: '/onboarding', icon: Wand2, run: () => onNavigate('/onboarding') },
+      { id: 'nav-settings', label: 'Organization, RBAC & Billing', group: 'Console', hint: '/settings', icon: Settings, run: () => onNavigate('/settings') },
+      { id: 'pub-home', label: 'Company Home & Clearing Architecture', group: 'Company', hint: '/', icon: Globe, run: () => onNavigate('/') },
+      { id: 'pub-pricing', label: 'Pricing & Clearing Fee Estimator', group: 'Company', hint: '/pricing', icon: Globe, run: () => onNavigate('/pricing') },
+      { id: 'pub-docs', label: 'Developer Docs & .well-known Validator', group: 'Company', hint: '/docs', icon: Code2, run: () => onNavigate('/docs') },
+      { id: 'pub-trust', label: 'Security Trust Center & Wasm Audits', group: 'Company', hint: '/trust', icon: ShieldCheck, run: () => onNavigate('/trust') },
+      { id: 'pub-status', label: 'Live System Status', group: 'Company', hint: '/status', icon: Globe, run: () => onNavigate('/status') },
+      { id: 'pub-support', label: 'Institutional Support & SLA Desk', group: 'Company', hint: '/support', icon: Globe, run: () => onNavigate('/support') },
+      { id: 'pub-terms', label: 'Terms, Zero-PII Privacy & Legal Policies', group: 'Company', hint: '/legal/terms', icon: FileCheck2, run: () => onNavigate('/legal/terms') },
     ];
 
     if (onQuickDelegate) {
@@ -128,7 +106,7 @@ export function CommandPalette({
         id: 'act-kill',
         label: 'Trigger Emergency Swarm Kill Switch',
         group: 'Actions',
-        hint: '⌘⇧K',
+        hint: 'Cmd+Shift+K',
         icon: OctagonAlert,
         run: onOpenKillSwitch,
       },
@@ -148,8 +126,7 @@ export function CommandPalette({
     `${a.label} ${a.hint} ${a.group}`.toLowerCase().includes(query.trim().toLowerCase()),
   );
 
-  const navItems = filtered.filter((i) => i.group === 'Navigate');
-  const actionItems = filtered.filter((i) => i.group === 'Actions');
+  const groups: ReadonlyArray<PaletteAction['group']> = ['Console', 'Company', 'Actions'];
 
   function runItem(item: PaletteAction) {
     onOpenChange(false);
@@ -162,7 +139,7 @@ export function CommandPalette({
       <DialogPopup data-instant="true" className="max-w-lg">
         <DialogHeader>
           <DialogTitle>Command Palette</DialogTitle>
-          <DialogDescription>Jump to any workspace view or run an operator control.</DialogDescription>
+          <DialogDescription>Jump to any console module, public document, or operator control.</DialogDescription>
         </DialogHeader>
         <DialogPanel className="space-y-3">
           <div className="relative">
@@ -174,65 +151,42 @@ export function CommandPalette({
               autoFocus
               aria-label="Filter commands"
               className="pl-9"
-              placeholder="Search routes, agents, or actions..."
+              placeholder="Search workspaces, docs, policies, or actions..."
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
           </div>
-          <div className="max-h-72 space-y-3 overflow-y-auto">
-            {navItems.length > 0 && (
-              <div className="space-y-0.5">
-                <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  Workspace
+          <div className="max-h-80 space-y-3 overflow-y-auto">
+            {groups.map((grp) => {
+              const items = filtered.filter((i) => i.group === grp);
+              if (items.length === 0) return null;
+              return (
+                <div key={grp} className="space-y-0.5">
+                  <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    {grp}
+                  </div>
+                  {items.map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => runItem(item)}
+                        className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-[2px] px-2.5 py-2 text-left text-xs hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <span className="flex items-center gap-2.5 font-medium text-foreground">
+                          <Icon className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+                          {item.label}
+                        </span>
+                        <span className="font-mono-tabular text-[11px] text-muted-foreground">
+                          {item.hint}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
-                {navItems.map((item) => {
-                  const Icon = item.icon;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => runItem(item)}
-                      className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <span className="flex items-center gap-2.5 font-medium text-foreground">
-                        <Icon className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
-                        {item.label}
-                      </span>
-                      <span className="font-mono-tabular text-[11px] text-muted-foreground">
-                        {item.hint}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
-            {actionItems.length > 0 && (
-              <div className="space-y-0.5">
-                <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  Operator Actions
-                </div>
-                {actionItems.map((item) => {
-                  const Icon = item.icon;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => runItem(item)}
-                      className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <span className="flex items-center gap-2.5 font-medium text-foreground">
-                        <Icon className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
-                        {item.label}
-                      </span>
-                      <span className="font-mono-tabular text-[11px] text-muted-foreground">
-                        {item.hint}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+              );
+            })}
 
             {filtered.length === 0 && (
               <p className="py-6 text-center text-xs text-muted-foreground">No matching commands.</p>

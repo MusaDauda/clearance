@@ -14,7 +14,7 @@ export function DrawerPopup({
 }: BaseDrawer.Popup.Props) {
   return (
     <BaseDrawer.Portal>
-      <BaseDrawer.Backdrop className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px]" />
+      <BaseDrawer.Backdrop className="fixed inset-0 z-50 bg-black/50" />
       <BaseDrawer.Viewport className="fixed inset-0 z-50 flex justify-end">
         <BaseDrawer.Popup
           data-slot="drawer-popup"
@@ -26,7 +26,7 @@ export function DrawerPopup({
         >
           <BaseDrawer.Close
             aria-label="Close drawer"
-            className="absolute right-3.5 top-3.5 inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="absolute right-3.5 top-3.5 inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-[2px] text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <X className="h-4 w-4" />
           </BaseDrawer.Close>
@@ -82,7 +82,7 @@ export function DrawerFooter({ className, ...props }: React.HTMLAttributes<HTMLD
     <div
       data-slot="drawer-footer"
       className={cn(
-        'flex flex-col-reverse gap-2 border-t border-border bg-muted/30 px-5 py-3.5 sm:flex-row sm:justify-end',
+        'flex flex-col-reverse gap-2 border-t border-border bg-secondary/50 px-5 py-3.5 sm:flex-row sm:justify-end',
         className,
       )}
       {...props}

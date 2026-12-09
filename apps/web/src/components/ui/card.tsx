@@ -6,7 +6,7 @@ export function Card({ className, ...props }: React.HTMLAttributes<HTMLDivElemen
     <div
       data-slot="card"
       className={cn(
-        'rounded-xl border border-border bg-card text-card-foreground shadow-2xs',
+        'rounded-[2px] border border-border bg-card text-card-foreground',
         className,
       )}
       {...props}
@@ -18,7 +18,7 @@ export function CardHeader({ className, ...props }: React.HTMLAttributes<HTMLDiv
   return (
     <div
       data-slot="card-header"
-      className={cn('flex flex-col gap-1 border-b border-border/70 px-5 py-4', className)}
+      className={cn('flex flex-col gap-1 border-b border-border px-5 py-4', className)}
       {...props}
     />
   );
@@ -53,7 +53,7 @@ export function CardFooter({ className, ...props }: React.HTMLAttributes<HTMLDiv
     <div
       data-slot="card-footer"
       className={cn(
-        'flex flex-wrap items-center justify-between gap-2 border-t border-border/70 bg-muted/30 px-5 py-3 rounded-b-xl',
+        'flex flex-wrap items-center justify-between gap-2 border-t border-border bg-secondary/60 px-5 py-3',
         className,
       )}
       {...props}
@@ -65,7 +65,7 @@ export function Frame({ className, ...props }: React.HTMLAttributes<HTMLDivEleme
   return (
     <div
       data-slot="frame"
-      className={cn('rounded-xl border border-border bg-muted/35 p-1', className)}
+      className={cn('rounded-[2px] border border-border bg-secondary/50 p-1', className)}
       {...props}
     />
   );
@@ -75,7 +75,7 @@ export function FramePanel({ className, ...props }: React.HTMLAttributes<HTMLDiv
   return (
     <div
       data-slot="frame-panel"
-      className={cn('rounded-lg border border-border/80 bg-card', className)}
+      className={cn('rounded-[2px] border border-border bg-card', className)}
       {...props}
     />
   );

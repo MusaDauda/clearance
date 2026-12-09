@@ -11,7 +11,7 @@ export function PreviewCardPopup({ className, children, ...props }: BasePreviewC
         <BasePreviewCard.Popup
           data-slot="preview-card-popup"
           className={cn(
-            'w-80 rounded-xl border border-border bg-popover p-4 text-xs text-popover-foreground shadow-xl',
+            'w-80 rounded-[4px] border border-border-strong bg-popover p-4 text-xs text-popover-foreground shadow-xl',
             className,
           )}
           {...props}

@@ -1,18 +1,25 @@
 import * as React from 'react';
 import {
+  ArrowLeftRight,
+  CheckSquare,
+  Code2,
   FileCheck2,
   Flame,
+  Globe,
+  LayoutGrid,
   Moon,
   Search,
-  Shield,
+  Settings,
   ShieldCheck,
   Sun,
   Terminal,
   Vault,
+  Wallet,
   Wand2,
 } from 'lucide-react';
-import type { OperationalState, RoutePath, TelemetryResponse } from '@/lib/api';
+import type { ConsoleRoutePath, OperationalState, RoutePath, TelemetryResponse } from '@/lib/api';
 import { cn, formatEurMinor, shortHash } from '@/lib/utils';
+import { BrandMark } from '@/components/BrandMark';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Kbd } from '@/components/ui/feedback';
@@ -22,36 +29,56 @@ import { Select, type SelectOption } from '@/components/ui/select';
 import { KillSwitchDialog } from '@/components/KillSwitchDialog';
 
 interface NavEntry {
-  path: RoutePath;
+  path: ConsoleRoutePath;
   label: string;
+  heading: string;
   icon: typeof Terminal;
 }
 
 const NAV_GROUPS: ReadonlyArray<{ title: string; items: readonly NavEntry[] }> = [
   {
-    title: 'Workspace',
+    title: 'Treasury',
     items: [
-      { path: '/command', label: 'Command Center', icon: Terminal },
-      { path: '/onboarding', label: 'Onboarding', icon: Wand2 },
+      { path: '/overview', label: 'Overview', heading: 'Executive Overview', icon: LayoutGrid },
+      { path: '/treasury', label: 'Treasury', heading: 'Treasury & Spend Instruments', icon: Wallet },
+      { path: '/onboarding', label: 'Onboarding', heading: 'Onboarding', icon: Wand2 },
     ],
   },
   {
-    title: 'Settlement',
+    title: 'Swarm & Policy',
     items: [
-      { path: '/escrow', label: 'Escrow Vault', icon: Vault },
-      { path: '/reputation', label: 'Reputation', icon: ShieldCheck },
+      { path: '/command', label: 'Command Center', heading: 'Command Center', icon: Terminal },
+      { path: '/approvals', label: 'Approvals', heading: '402 Approvals & Spend Rules', icon: CheckSquare },
+      { path: '/gateway', label: 'x402 Gateway', heading: 'x402 Gateway & Merchants', icon: ArrowLeftRight },
     ],
   },
   {
-    title: 'Assurance',
+    title: 'Clearing & Vault',
     items: [
-      { path: '/red-team', label: 'Red-Team Arena', icon: Flame },
-      { path: '/compliance', label: 'Article 12 Dossier', icon: FileCheck2 },
+      { path: '/escrow', label: 'Escrow Vault', heading: 'Escrow Vault', icon: Vault },
+      { path: '/reputation', label: 'Reputation', heading: 'Reputation', icon: ShieldCheck },
+      { path: '/red-team', label: 'Red-Team Arena', heading: 'Red-Team Arena', icon: Flame },
+    ],
+  },
+  {
+    title: 'Governance',
+    items: [
+      { path: '/developers', label: 'Developers', heading: 'Developer Workbench', icon: Code2 },
+      { path: '/compliance', label: 'Article 12 Dossier', heading: 'Article 12 Dossier', icon: FileCheck2 },
+      { path: '/settings', label: 'Settings', heading: 'Organization & Billing', icon: Settings },
     ],
   },
 ];
 
 const FLAT_NAV = NAV_GROUPS.flatMap((g) => g.items);
+
+const MOBILE_DOCK_ITEMS: readonly NavEntry[] = [
+  FLAT_NAV.find((i) => i.path === '/overview')!,
+  FLAT_NAV.find((i) => i.path === '/approvals')!,
+  FLAT_NAV.find((i) => i.path === '/command')!,
+  FLAT_NAV.find((i) => i.path === '/escrow')!,
+  FLAT_NAV.find((i) => i.path === '/compliance')!,
+];
 
 const OP_STATE_ITEMS: readonly SelectOption<OperationalState>[] = [
   { value: 'live', label: 'State: Live' },
@@ -81,7 +108,7 @@ export function AppShell({
   onOpenPalette,
   children,
 }: {
-  route: RoutePath;
+  route: ConsoleRoutePath;
   onNavigate: (path: RoutePath) => void;
   telemetry?: TelemetryResponse;
   activePrincipal: string;
@@ -110,49 +137,45 @@ export function AppShell({
     : 100;
 
   return (
-    <div className="flex min-h-screen flex-col bg-shell text-foreground lg:flex-row">
+    <div className="flex min-h-screen flex-col bg-background text-foreground lg:flex-row">
       <a
         href="#main-workspace"
-        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-lg focus:bg-primary focus:px-3 py-2 text-xs font-medium focus:text-primary-foreground"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-[2px] focus:bg-primary focus:px-3 focus:py-2 focus:text-xs focus:font-medium focus:text-primary-foreground"
       >
         Skip to main content
       </a>
 
-      <aside className="flex shrink-0 flex-col bg-shell lg:w-64 lg:sticky lg:top-0 lg:h-screen">
-        <div className="flex h-14 items-center justify-between px-4">
+      <aside className="flex shrink-0 flex-col border-b border-border bg-card lg:sticky lg:top-0 lg:h-screen lg:w-60 lg:border-b-0 lg:border-r">
+        <div className="flex h-14 items-center justify-between border-b border-border px-4">
           <button
             type="button"
-            onClick={() => onNavigate('/command')}
-            className="flex cursor-pointer items-center gap-2.5 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            onClick={() => onNavigate('/overview')}
+            className="cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-2xs">
-              <Shield className="h-3.5 w-3.5" strokeWidth={2.2} aria-hidden="true" />
-            </span>
-            <span className="text-sm font-semibold tracking-tight">Clearance</span>
+            <BrandMark />
           </button>
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-border/80 bg-card px-2 py-0.5 font-mono-tabular text-[10px] font-medium text-muted-foreground">
-            <span
-              className={cn(
-                'h-1.5 w-1.5 rounded-full',
-                telemetry?.principal.globalKillSwitch ? 'bg-destructive' : 'bg-emerald-500',
-              )}
-              aria-hidden="true"
-            />
-            {telemetry?.network ?? 'testnet'}
-          </span>
+          <button
+            type="button"
+            onClick={() => onNavigate('/')}
+            title="Public Company Site"
+            className="inline-flex cursor-pointer items-center gap-1 rounded-[2px] border border-border bg-secondary px-2 py-0.5 font-mono-tabular text-[10px] font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <Globe className="h-3 w-3" aria-hidden="true" />
+            Site
+          </button>
         </div>
 
-        <div className="px-3 pb-3">
+        <div className="border-b border-border p-3">
           <Select
             items={principalItems}
             value={activePrincipal || telemetry?.principal.principalAccount || 'default'}
             onValueChange={onSwitchPrincipal}
             ariaLabel="Active principal account"
-            className="h-9 w-full justify-between rounded-lg border-border/80 bg-card px-2.5 shadow-2xs"
+            className="h-8 w-full justify-between bg-background px-2.5"
           />
           {telemetry && (
-            <div className="mt-1.5 flex items-center justify-between px-1 font-mono-tabular text-[10px] text-muted-foreground">
-              <span>LEI {telemetry.principal.corporateLei.slice(0, 8)}…</span>
+            <div className="mt-1.5 flex items-center justify-between px-0.5 font-mono-tabular text-[10px] text-muted-foreground">
+              <span>LEI {telemetry.principal.corporateLei.slice(0, 8)}...</span>
               <span>Epoch #{telemetry.principal.swarmEpoch}</span>
             </div>
           )}
@@ -160,16 +183,22 @@ export function AppShell({
 
         <nav
           aria-label="Workspace sections"
-          className="flex gap-1 overflow-x-auto border-y border-border/60 px-3 py-2 lg:flex-1 lg:flex-col lg:gap-4 lg:overflow-y-auto lg:border-y-0 lg:py-1"
+          className="flex gap-1 overflow-x-auto px-3 py-2 lg:flex-1 lg:flex-col lg:gap-4 lg:overflow-y-auto lg:py-3"
         >
           {NAV_GROUPS.map((group) => (
-            <div key={group.title} className="flex shrink-0 items-center gap-1 lg:flex-col lg:items-stretch lg:gap-0.5">
-              <div className="hidden px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/80 lg:block">
+            <div
+              key={group.title}
+              className="flex shrink-0 items-center gap-1 lg:flex-col lg:items-stretch lg:gap-0.5"
+            >
+              <div className="hidden px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground lg:block">
                 {group.title}
               </div>
               {group.items.map((item) => {
                 const Icon = item.icon;
                 const active = route === item.path;
+                const showApprovalCount =
+                  (item.path === '/command' || item.path === '/approvals') &&
+                  (telemetry?.pendingApprovals ?? 0) > 0;
                 return (
                   <button
                     key={item.path}
@@ -177,23 +206,22 @@ export function AppShell({
                     aria-current={active ? 'page' : undefined}
                     onClick={() => onNavigate(item.path)}
                     className={cn(
-                      'flex shrink-0 cursor-pointer items-center justify-between gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium',
-                      'transition-[background-color,color,border-color] duration-150',
+                      'flex shrink-0 cursor-pointer items-center justify-between gap-2 rounded-[2px] px-2.5 py-1.5 text-[13px] font-medium',
                       'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                       active
-                        ? 'bg-card text-foreground shadow-2xs border border-border/80'
+                        ? 'bg-secondary text-foreground border border-border-strong'
                         : 'text-muted-foreground hover:bg-accent/70 hover:text-foreground border border-transparent',
                     )}
                   >
                     <span className="flex items-center gap-2.5">
                       <Icon
-                        className={cn('h-4 w-4 shrink-0', active ? 'text-foreground' : 'text-muted-foreground')}
-                        strokeWidth={1.75}
+                        className={cn('h-3.5 w-3.5 shrink-0', active ? 'text-foreground' : 'text-muted-foreground')}
+                        strokeWidth={1.6}
                         aria-hidden="true"
                       />
                       <span>{item.label}</span>
                     </span>
-                    {item.path === '/command' && (telemetry?.pendingApprovals ?? 0) > 0 && (
+                    {showApprovalCount && (
                       <Badge variant="warning" className="font-mono-tabular px-1.5 py-0 text-[10px]">
                         {telemetry!.pendingApprovals}
                       </Badge>
@@ -205,15 +233,15 @@ export function AppShell({
           ))}
         </nav>
 
-        <div className="hidden p-3 lg:block">
-          <div className="rounded-xl border border-border/80 bg-card p-3 space-y-2.5 shadow-2xs">
+        <div className="hidden border-t border-border p-3 lg:block">
+          <div className="space-y-2.5 rounded-[2px] border border-border bg-background p-3">
             <div className="flex items-center justify-between text-[11px]">
-              <span className="text-muted-foreground">Treasury</span>
+              <span className="text-muted-foreground">Clearing Pool</span>
               <span data-slot="monetary-amount" className="font-mono-tabular font-semibold text-foreground">
                 {telemetry ? formatEurMinor(telemetry.principal.teurqBalanceMinor, '') : '€10,000.00'}
               </span>
             </div>
-            <div className="space-y-1.5 border-t border-border/60 pt-2">
+            <div className="space-y-1.5 border-t border-border pt-2">
               <div className="flex items-center justify-between text-[10px]">
                 <span className="text-muted-foreground">Sponsor Tank</span>
                 <span className="font-mono-tabular text-foreground">
@@ -232,20 +260,20 @@ export function AppShell({
               </Meter>
             </div>
             <div className="flex items-center justify-between text-[10px] text-muted-foreground">
-              <span>Block</span>
+              <span>Protocol 10</span>
               <span className="font-mono-tabular">
-                #{telemetry ? telemetry.latestBlockHeight.toLocaleString() : '—'} · {telemetry?.finalitySeconds ?? 2.2}s
+                #{telemetry ? telemetry.latestBlockHeight.toLocaleString() : '0'} · {telemetry?.finalitySeconds ?? 2.2}s
               </span>
             </div>
           </div>
         </div>
       </aside>
 
-      <div className="flex min-w-0 flex-1 flex-col bg-background lg:mt-2 lg:rounded-tl-2xl lg:border-l lg:border-t lg:border-border/80">
-        <header className="sticky top-0 z-30 flex min-h-14 flex-wrap items-center justify-between gap-2.5 border-b border-border/70 bg-background/90 px-4 py-2 backdrop-blur-md lg:rounded-tl-2xl lg:px-7">
+      <div className="flex min-w-0 flex-1 flex-col bg-background pb-16 md:pb-0">
+        <header className="sticky top-0 z-30 flex min-h-14 flex-wrap items-center justify-between gap-2.5 border-b border-border bg-card/95 px-4 py-2 backdrop-blur-sm lg:px-7">
           <div className="flex items-center gap-3">
             <h1 className="text-[15px] font-semibold tracking-tight text-foreground">
-              {currentNav.label}
+              {currentNav.heading}
             </h1>
             {telemetry && (
               <PreviewCard>
@@ -254,12 +282,12 @@ export function AppShell({
                   render={
                     <button
                       type="button"
-                      className="hidden cursor-pointer items-center gap-1.5 rounded-full border border-success-foreground/20 bg-success px-2.5 py-0.5 text-[11px] font-medium text-success-foreground md:inline-flex focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="hidden cursor-pointer items-center gap-1.5 rounded-[2px] border border-success-border bg-success px-2 py-0.5 text-[11px] font-medium text-success-foreground md:inline-flex focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     />
                   }
                 >
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
-                  Verified LEI · {telemetry.principal.jurisdiction} 18+
+                  <span className="h-1.5 w-1.5 rounded-full bg-current" aria-hidden="true" />
+                  Protocol 10 · LEI {telemetry.principal.jurisdiction} 18+
                 </PreviewCardTrigger>
                 <PreviewCardPopup>
                   <div className="space-y-2.5">
@@ -271,7 +299,7 @@ export function AppShell({
                         Concordium Protocol 10 Principal
                       </div>
                     </div>
-                    <dl className="space-y-1.5 border-t border-border/70 pt-2 text-[11px]">
+                    <dl className="space-y-1.5 border-t border-border pt-2 text-[11px]">
                       <div className="flex justify-between gap-3">
                         <dt className="text-muted-foreground">Corporate LEI</dt>
                         <dd className="font-mono-tabular">{telemetry.principal.corporateLei}</dd>
@@ -308,13 +336,13 @@ export function AppShell({
               type="button"
               onClick={onOpenPalette}
               aria-label="Open command palette"
-              className="hidden h-8 w-52 cursor-pointer items-center justify-between gap-2 rounded-lg border border-border/80 bg-card px-2.5 text-xs text-muted-foreground shadow-2xs transition-[background-color,border-color] duration-150 hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring xl:inline-flex"
+              className="hidden h-8 w-52 cursor-pointer items-center justify-between gap-2 rounded-[2px] border border-border-strong bg-background px-2.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring xl:inline-flex"
             >
               <span className="flex items-center gap-2 truncate">
                 <Search className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span className="truncate">Search or run action…</span>
+                <span className="truncate">Find anything...</span>
               </span>
-              <Kbd>⌘K</Kbd>
+              <Kbd>Cmd K</Kbd>
             </button>
 
             <Button
@@ -332,7 +360,7 @@ export function AppShell({
               value={opState}
               onValueChange={onChangeOpState}
               ariaLabel="Operational UI state preview"
-              className="w-40 rounded-lg border-border/80 bg-card shadow-2xs"
+              className="w-40"
             />
 
             <Button
@@ -360,6 +388,31 @@ export function AppShell({
           {children}
         </main>
       </div>
+
+      <nav
+        aria-label="Mobile workspace dock"
+        className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-border bg-card md:hidden"
+      >
+        {MOBILE_DOCK_ITEMS.map((item) => {
+          const Icon = item.icon;
+          const active = route === item.path;
+          return (
+            <button
+              key={item.path}
+              type="button"
+              aria-current={active ? 'page' : undefined}
+              onClick={() => onNavigate(item.path)}
+              className={cn(
+                'flex cursor-pointer flex-col items-center justify-center gap-1 py-2 text-[10px] font-medium',
+                active ? 'text-foreground' : 'text-muted-foreground',
+              )}
+            >
+              <Icon className="h-4 w-4" strokeWidth={active ? 2 : 1.5} aria-hidden="true" />
+              <span>{item.label.split(' ')[0]}</span>
+            </button>
+          );
+        })}
+      </nav>
     </div>
   );
 }

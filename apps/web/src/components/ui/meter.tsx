@@ -38,7 +38,7 @@ export function MeterTrack({ className, ...props }: BaseMeter.Track.Props) {
   return (
     <BaseMeter.Track
       data-slot="meter-track"
-      className={cn('h-1.5 w-full overflow-hidden rounded-full bg-secondary', className)}
+      className={cn('h-1 w-full overflow-hidden rounded-none bg-secondary border border-border', className)}
       {...props}
     />
   );
@@ -48,7 +48,7 @@ export function MeterIndicator({ className, ...props }: BaseMeter.Indicator.Prop
   return (
     <BaseMeter.Indicator
       data-slot="meter-indicator"
-      className={cn('h-full rounded-full bg-emerald-500 transition-[width] duration-300', className)}
+      className={cn('h-full bg-foreground transition-[width] duration-300', className)}
       {...props}
     />
   );
@@ -57,8 +57,8 @@ export function MeterIndicator({ className, ...props }: BaseMeter.Indicator.Prop
 export function Progress({ className, value, ...props }: BaseProgress.Root.Props) {
   return (
     <BaseProgress.Root value={value} data-slot="progress" className={cn('w-full', className)} {...props}>
-      <BaseProgress.Track className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
-        <BaseProgress.Indicator className="h-full rounded-full bg-ring transition-[width] duration-300" />
+      <BaseProgress.Track className="h-1 w-full overflow-hidden rounded-none bg-secondary border border-border">
+        <BaseProgress.Indicator className="h-full bg-foreground transition-[width] duration-300" />
       </BaseProgress.Track>
     </BaseProgress.Root>
   );

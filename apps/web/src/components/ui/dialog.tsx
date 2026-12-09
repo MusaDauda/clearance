@@ -15,12 +15,12 @@ export function DialogPopup({
 }: BaseDialog.Popup.Props & { showCloseButton?: boolean }) {
   return (
     <BaseDialog.Portal>
-      <BaseDialog.Backdrop className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] transition-opacity" />
+      <BaseDialog.Backdrop className="fixed inset-0 z-50 bg-black/50 transition-opacity" />
       <BaseDialog.Popup
         data-slot="dialog-popup"
         className={cn(
           'fixed left-1/2 top-1/2 z-50 flex max-h-[88vh] w-[min(94vw,40rem)] -translate-x-1/2 -translate-y-1/2 flex-col',
-          'rounded-xl border border-border bg-popover text-popover-foreground shadow-2xl',
+          'rounded-[4px] border border-border bg-popover text-popover-foreground shadow-2xl',
           className,
         )}
         {...props}
@@ -28,7 +28,7 @@ export function DialogPopup({
         {showCloseButton && (
           <BaseDialog.Close
             aria-label="Close dialog"
-            className="absolute right-3.5 top-3.5 inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="absolute right-3.5 top-3.5 inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-[2px] text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <X className="h-4 w-4" />
           </BaseDialog.Close>
@@ -84,7 +84,7 @@ export function DialogFooter({ className, ...props }: React.HTMLAttributes<HTMLD
     <div
       data-slot="dialog-footer"
       className={cn(
-        'flex flex-col-reverse gap-2 border-t border-border bg-muted/30 px-5 py-3 sm:flex-row sm:justify-end rounded-b-xl',
+        'flex flex-col-reverse gap-2 border-t border-border bg-secondary/50 px-5 py-3 sm:flex-row sm:justify-end',
         className,
       )}
       {...props}

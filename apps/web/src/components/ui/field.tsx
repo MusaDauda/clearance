@@ -10,7 +10,7 @@ export function Fieldset({ className, ...props }: BaseFieldset.Root.Props) {
   return (
     <BaseFieldset.Root
       data-slot="fieldset"
-      className={cn('flex flex-col gap-4 rounded-lg border border-border/80 bg-muted/20 p-4', className)}
+      className={cn('flex flex-col gap-4 rounded-[2px] border border-border bg-secondary/40 p-4', className)}
       {...props}
     />
   );
@@ -20,7 +20,7 @@ export function FieldsetLegend({ className, ...props }: BaseFieldset.Legend.Prop
   return (
     <BaseFieldset.Legend
       data-slot="fieldset-legend"
-      className={cn('text-xs font-semibold uppercase tracking-wider text-muted-foreground', className)}
+      className={cn('text-[11px] font-semibold uppercase tracking-wider text-muted-foreground', className)}
       {...props}
     />
   );
@@ -56,8 +56,8 @@ export const Input = React.forwardRef<HTMLInputElement, React.InputHTMLAttribute
       ref={ref}
       data-slot="input"
       className={cn(
-        'h-9 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground',
-        'placeholder:text-muted-foreground/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+        'h-9 w-full rounded-[2px] border border-input bg-card px-3 text-[13px] text-foreground',
+        'placeholder:text-muted-foreground/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
         'disabled:cursor-not-allowed disabled:opacity-50',
         className,
       )}
@@ -94,11 +94,11 @@ export function Slider({
       className={cn('relative flex w-full touch-none select-none items-center py-2', className)}
     >
       <BaseSlider.Control className="flex w-full cursor-pointer items-center">
-        <BaseSlider.Track className="relative h-1.5 w-full grow rounded-full bg-secondary">
-          <BaseSlider.Indicator className="h-full rounded-full bg-ring" />
+        <BaseSlider.Track className="relative h-1.5 w-full grow rounded-[2px] bg-secondary border border-border">
+          <BaseSlider.Indicator className="h-full bg-primary" />
           <BaseSlider.Thumb
             aria-label={ariaLabel}
-            className="block h-4 w-4 rounded-full border border-ring bg-background shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="block h-3.5 w-3.5 rounded-[2px] border border-primary bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
         </BaseSlider.Track>
       </BaseSlider.Control>
@@ -123,10 +123,10 @@ export function Checkbox({
         id={id}
         checked={checked}
         onCheckedChange={onCheckedChange}
-        className="flex h-4 w-4 shrink-0 items-center justify-center rounded border border-input bg-background data-[checked]:border-ring data-[checked]:bg-ring data-[checked]:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="flex h-4 w-4 shrink-0 items-center justify-center rounded-[2px] border border-input bg-card data-[checked]:border-primary data-[checked]:bg-primary data-[checked]:text-primary-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <BaseCheckbox.Indicator>
-          <Check className="h-3 w-3" strokeWidth={2.75} aria-hidden="true" />
+          <Check className="h-3 w-3" strokeWidth={2.5} aria-hidden="true" />
         </BaseCheckbox.Indicator>
       </BaseCheckbox.Root>
       <span>{label}</span>

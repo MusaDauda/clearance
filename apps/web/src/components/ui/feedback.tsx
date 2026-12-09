@@ -4,10 +4,10 @@ import { cn } from '@/lib/utils';
 type AlertVariant = 'info' | 'success' | 'warning' | 'error';
 
 const ALERT_CLASSES: Record<AlertVariant, string> = {
-  info: 'border-info-foreground/25 bg-info/60 text-info-foreground',
-  success: 'border-success-foreground/25 bg-success/60 text-success-foreground',
-  warning: 'border-warning-foreground/30 bg-warning/65 text-warning-foreground',
-  error: 'border-destructive/40 bg-destructive/12 text-red-700 dark:text-red-200',
+  info: 'border-info-border bg-info text-info-foreground',
+  success: 'border-success-border bg-success text-success-foreground',
+  warning: 'border-warning-border bg-warning text-warning-foreground',
+  error: 'border-critical-border bg-critical-bg text-critical-fg',
 };
 
 export function Alert({
@@ -19,7 +19,7 @@ export function Alert({
     <div
       role="alert"
       data-slot="alert"
-      className={cn('flex flex-col gap-1 rounded-lg border px-4 py-3 text-xs', ALERT_CLASSES[variant], className)}
+      className={cn('flex flex-col gap-1 rounded-[2px] border px-4 py-3 text-xs', ALERT_CLASSES[variant], className)}
       {...props}
     />
   );
@@ -30,7 +30,7 @@ export function AlertTitle({ className, ...props }: React.HTMLAttributes<HTMLPar
 }
 
 export function AlertDescription({ className, ...props }: React.HTMLAttributes<HTMLParagraphElement>) {
-  return <p data-slot="alert-description" className={cn('leading-relaxed opacity-90', className)} {...props} />;
+  return <p data-slot="alert-description" className={cn('leading-relaxed', className)} {...props} />;
 }
 
 export function Skeleton({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
@@ -38,7 +38,7 @@ export function Skeleton({ className, ...props }: React.HTMLAttributes<HTMLDivEl
     <div
       data-slot="skeleton"
       aria-hidden="true"
-      className={cn('animate-pulse rounded-md bg-muted', className)}
+      className={cn('animate-pulse rounded-[2px] bg-secondary', className)}
       {...props}
     />
   );
@@ -58,10 +58,10 @@ export function Empty({
   return (
     <div
       data-slot="empty"
-      className="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-border bg-card/60 px-6 py-14 text-center"
+      className="flex flex-col items-center justify-center gap-3 rounded-[2px] border border-dashed border-border-strong bg-card px-6 py-14 text-center"
     >
       {icon && (
-        <div className="flex h-11 w-11 items-center justify-center rounded-full border border-border bg-muted text-muted-foreground">
+        <div className="flex h-10 w-10 items-center justify-center rounded-[2px] border border-border bg-secondary text-muted-foreground">
           {icon}
         </div>
       )}
@@ -79,7 +79,7 @@ export function Kbd({ className, ...props }: React.HTMLAttributes<HTMLElement>) 
     <kbd
       data-slot="kbd"
       className={cn(
-        'inline-flex h-5 items-center rounded border border-border bg-muted px-1.5 font-mono text-[10px] font-medium text-muted-foreground',
+        'inline-flex h-5 items-center rounded-[2px] border border-border bg-secondary px-1.5 font-mono text-[10px] font-medium text-muted-foreground',
         className,
       )}
       {...props}
@@ -103,7 +103,7 @@ export function SegmentedControl<T extends string>({
       role="radiogroup"
       aria-label={ariaLabel}
       data-slot="segmented-control"
-      className="inline-flex flex-wrap gap-1 rounded-lg border border-border bg-muted/60 p-1"
+      className="inline-flex flex-wrap gap-1 rounded-[2px] border border-border bg-secondary p-0.5"
     >
       {items.map((item) => {
         const active = item.value === value;
@@ -115,10 +115,10 @@ export function SegmentedControl<T extends string>({
             aria-checked={active}
             onClick={() => onValueChange(item.value)}
             className={cn(
-              'cursor-pointer rounded-md px-3 py-1.5 text-xs font-medium transition-colors',
+              'cursor-pointer rounded-[2px] px-3 py-1.5 text-xs font-medium',
               'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
               active
-                ? 'bg-card text-foreground shadow-2xs border border-border/80'
+                ? 'bg-primary text-primary-foreground border border-primary'
                 : 'text-muted-foreground hover:text-foreground border border-transparent',
             )}
           >

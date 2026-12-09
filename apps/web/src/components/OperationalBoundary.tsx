@@ -31,11 +31,11 @@ export function OperationalBoundary({
     return (
       <div data-slot="op-state-loading" className="space-y-4" aria-busy="true" aria-label={`Loading ${sectionTitle}`}>
         <div className="grid gap-4 sm:grid-cols-3">
-          <Skeleton className="h-24 w-full rounded-xl" />
-          <Skeleton className="h-24 w-full rounded-xl" />
-          <Skeleton className="h-24 w-full rounded-xl" />
+          <Skeleton className="h-24 w-full" />
+          <Skeleton className="h-24 w-full" />
+          <Skeleton className="h-24 w-full" />
         </div>
-        <div className="rounded-xl border border-border bg-card p-5 space-y-3">
+        <div className="rounded-[2px] border border-border bg-card p-5 space-y-3">
           <Skeleton className="h-5 w-48" />
           <Skeleton className="h-10 w-full" />
           <Skeleton className="h-10 w-full" />
@@ -51,7 +51,7 @@ export function OperationalBoundary({
         <Empty
           icon={<Inbox className="h-5 w-5" />}
           title={`No ${sectionTitle.toLowerCase()} records yet`}
-          description="Connect a Concordium Testnet Principal account and mint 10,000.00 tEURQ or load the verified Base + Solana demo swarm fixture."
+          description="Connect a Concordium Testnet Principal account and mint 10,000.00 tEURQ or load the verified Base and Solana demo swarm fixture."
           actions={
             <>
               <Button variant="default" size="sm" onClick={onResetDemo}>
@@ -75,11 +75,11 @@ export function OperationalBoundary({
             <div className="space-y-1">
               <AlertTitle className="flex items-center gap-2">
                 <ShieldAlert className="h-4 w-4" aria-hidden="true" />
-                Verification Node Error — InvalidExternalReference (-7206)
+                Verification Node Error · InvalidExternalReference (-7206)
               </AlertTitle>
               <AlertDescription>
                 CIS-8 external key registration must finalize before minting a CIS-8004 badge.
-                Request ID <span className="font-mono-tabular">req_9c4e7a12</span>. Wait one Concordium block (2–4s) and retry safely.
+                Request ID <span className="font-mono-tabular">req_9c4e7a12</span>. Wait one Concordium block (2.2s) and retry safely.
               </AlertDescription>
             </div>
             <Button variant="outline" size="sm" onClick={onRecover}>
@@ -150,7 +150,7 @@ export function OperationalBoundary({
               <div className="space-y-0.5">
                 <AlertTitle className="flex items-center gap-2">
                   <WifiOff className="h-4 w-4" aria-hidden="true" />
-                  Hosted Registry Rate-Limited — Direct gRPC Failover Active
+                  Hosted Registry Rate-Limited · Direct gRPC Failover Active
                 </AlertTitle>
                 <AlertDescription>
                   Automatically switched from <span className="font-mono-tabular">agent-registry-mcp.concordium.com</span> (HTTP 429) to direct TLS node <span className="font-mono-tabular">grpc.testnet.concordium.com:20000</span>. All badge checks remain live.
@@ -193,7 +193,7 @@ export function OperationalBoundary({
                   Awaiting Finality on Concordium Testnet
                 </AlertTitle>
                 <AlertDescription>
-                  Transaction <span className="font-mono-tabular">0x8a3f…91c2</span> was submitted and locked against duplicate nonce submission while polling <span className="font-mono-tabular">getTransactionStatus</span> (typical finality 2–4s).
+                  Transaction <span className="font-mono-tabular">0x8a3f...91c2</span> was submitted and locked against duplicate nonce submission while polling <span className="font-mono-tabular">getTransactionStatus</span> (typical finality 2.2s).
                 </AlertDescription>
               </div>
               <Badge variant="info" className="font-mono-tabular">POLLING BFT</Badge>

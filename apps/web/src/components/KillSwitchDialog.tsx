@@ -13,7 +13,6 @@ import {
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Field, FieldDescription, FieldLabel, Input } from '@/components/ui/field';
-import { Kbd } from '@/components/ui/feedback';
 import { shortHash } from '@/lib/utils';
 
 export function KillSwitchDialog({
@@ -59,35 +58,34 @@ export function KillSwitchDialog({
         }
       >
         <OctagonAlert className="h-3.5 w-3.5" aria-hidden="true" />
-        <span className="hidden sm:inline">{alreadyFrozen ? 'Swarm Frozen' : 'Kill Switch'}</span>
-        <Kbd className="hidden lg:inline-flex border-white/25 bg-black/20 text-white">⌘⇧K</Kbd>
+        <span className="hidden sm:inline">{alreadyFrozen ? 'Swarm Frozen' : 'Emergency freeze'}</span>
       </AlertDialogTrigger>
       <AlertDialogPopup>
         <AlertDialogHeader>
           <div className="flex items-center justify-between gap-2">
             <AlertDialogTitle>Revoke Entire Sub-Agent Swarm</AlertDialogTitle>
             <Badge variant="destructive" className="font-mono-tabular">
-              Epoch #{swarmEpoch} → #{swarmEpoch + 1}
+              Epoch #{swarmEpoch} to #{swarmEpoch + 1}
             </Badge>
           </div>
           <AlertDialogDescription>
             Submits one sponsored <code className="font-mono-tabular">revoke_all_swarm</code> update
             for Principal <span className="font-mono-tabular">{shortHash(principalAccount, 8, 6)}</span>.
-            Every delegated EVM and Solana sub-agent stops clearing within one finalized block (2–4s).
+            Every delegated EVM and Solana sub-agent stops clearing within one finalized block (2.2s).
           </AlertDialogDescription>
         </AlertDialogHeader>
-        <div className="space-y-4 px-5 pb-4">
-          <div className="grid grid-cols-3 gap-2 rounded-lg border border-destructive/30 bg-destructive/8 p-3 text-xs">
+        <div className="space-y-4 px-5 py-4">
+          <div className="grid grid-cols-3 gap-2 rounded-[2px] border border-critical-border bg-critical-bg p-3 text-xs text-critical-fg">
             <div>
-              <div className="text-[10px] uppercase tracking-wider text-muted-foreground">Active Agents</div>
-              <div className="font-mono-tabular font-semibold">{activeSubAgents} → 0</div>
+              <div className="text-[10px] uppercase tracking-wider opacity-85">Active Agents</div>
+              <div className="font-mono-tabular font-semibold">{activeSubAgents} to 0</div>
             </div>
             <div>
-              <div className="text-[10px] uppercase tracking-wider text-muted-foreground">Complexity</div>
+              <div className="text-[10px] uppercase tracking-wider opacity-85">Complexity</div>
               <div className="font-mono-tabular font-semibold">O(1) Epoch</div>
             </div>
             <div>
-              <div className="text-[10px] uppercase tracking-wider text-muted-foreground">User Gas</div>
+              <div className="text-[10px] uppercase tracking-wider opacity-85">User Gas</div>
               <div className="font-mono-tabular font-semibold">€0.00 (Sponsored)</div>
             </div>
           </div>
@@ -105,7 +103,7 @@ export function KillSwitchDialog({
           </Field>
         </div>
         <AlertDialogFooter>
-          <AlertDialogClose render={<Button variant="ghost" size="sm" />}>Cancel</AlertDialogClose>
+          <AlertDialogClose render={<Button variant="outline" size="sm" />}>Cancel</AlertDialogClose>
           <Button variant="destructive" size="sm" loading={pending} onClick={handleConfirm}>
             Revoke {activeSubAgents} Sub-Agent{activeSubAgents === 1 ? '' : 's'}
           </Button>
