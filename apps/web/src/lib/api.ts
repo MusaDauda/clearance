@@ -306,6 +306,7 @@ export function patchJson<T>(path: string, body?: unknown): Promise<ApiFetchResu
 }
 
 export const api = {
+  serviceHealth: () => getJson<{ mode?: string }>('/health/live'),
   teurqFaucet: () => getJson<{ enabled: boolean; contractIndex: string | null; authenticatedOperations?: boolean }>('/api/v1/chain/teurq/faucet'),
   walletChallenge: (address: string) => postJson<{ challengeId: string; message: string }>('/api/v1/wallet/challenge', { address }),
   walletSession: (challengeId: string, signature: Record<string, Record<string, string>>) =>

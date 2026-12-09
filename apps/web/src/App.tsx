@@ -184,6 +184,16 @@ function ClearanceApplication() {
     queryFn: () => api.telemetry(activePrincipal || undefined),
     enabled: inConsole,
   });
+  const serviceHealth = useQuery({
+    queryKey: ['service-health'],
+    queryFn: api.serviceHealth,
+    enabled: inConsole,
+    staleTime: 60_000,
+  });
+  const isTestnetPilot = serviceHealth.data?.mode === 'testnet';
+  useEffect(() => {
+    if (isTestnetPilot && route === '/overview') navigate('/treasury');
+  }, [isTestnetPilot, navigate, route]);
 
   const resolvedPrincipal =
     activePrincipal || telemetryQuery.data?.principal.principalAccount || '';
@@ -320,14 +330,17 @@ function ClearanceApplication() {
   }
 
   const consoleRoute = route as ConsoleRoutePath;
+  const pilotTreasury = consoleRoute === '/treasury' && isTestnetPilot;
   const effectiveOpState: OperationalState =
     opState !== 'live'
       ? opState
-      : telemetryQuery.isError
-        ? 'error'
-        : telemetryQuery.isLoading && !telemetryQuery.data
-          ? 'loading'
-          : 'live';
+      : pilotTreasury
+        ? 'live'
+        : telemetryQuery.isError
+          ? 'error'
+          : telemetryQuery.isLoading && !telemetryQuery.data
+            ? 'loading'
+            : 'live';
 
   return (
     <>
