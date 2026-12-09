@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import {
   Activity,
   Check,
@@ -26,6 +27,7 @@ import {
 } from '@/components/ui/card';
 import { Alert, AlertDescription, AlertTitle, Empty } from '@/components/ui/feedback';
 import { Meter, MeterIndicator, MeterTrack } from '@/components/ui/meter';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 
 function formatVectorIndex(index: number): string {
   return String(index + 1).padStart(2, '0');
@@ -80,6 +82,18 @@ export function RedTeamArenaView({
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const copyTimerRef = useRef<number | null>(null);
+
+  const fwRulesQuery = useQuery({
+    queryKey: ['principal', principalAccount || 'default', 'firewall-rules'],
+    queryFn: () => api.policies(principalAccount || undefined),
+  });
+
+  async function handleToggleFwRule(ruleId: string, currentMode: 'ENFORCED' | 'SHADOW') {
+    await api.updateFirewallRule(ruleId, {
+      enforcement: currentMode === 'ENFORCED' ? 'SHADOW' : 'ENFORCED',
+    });
+    await fwRulesQuery.refetch();
+  }
 
   useEffect(() => {
     const first = scenarios[0];
@@ -217,7 +231,7 @@ export function RedTeamArenaView({
                       summary.totalBreached > 0
                         ? 'bg-destructive'
                         : summary.totalRun > 0
-                          ? 'bg-emerald-500'
+                          ? 'bg-success-foreground'
                           : 'bg-ring'
                     }
                   />
@@ -232,8 +246,8 @@ export function RedTeamArenaView({
                 className={cn(
                   'font-mono-tabular text-sm font-semibold',
                   summary.totalBreached > 0
-                    ? 'text-red-700 dark:text-red-300'
-                    : 'text-emerald-800 dark:text-emerald-300',
+                    ? 'text-critical-fg'
+                    : 'text-success-foreground',
                 )}
               >
                 €0.00 tEURQ
@@ -339,7 +353,7 @@ export function RedTeamArenaView({
                   aria-pressed={selected}
                   onClick={() => setSelectedId(scenario.id)}
                   className={cn(
-                    'group flex h-full cursor-pointer flex-col justify-between rounded-xl border p-4 text-left',
+                    'group flex h-full cursor-pointer flex-col justify-between rounded-[2px] border p-4 text-left',
                     'transition-[border-color,background-color,box-shadow] duration-150 ease-[var(--ease-out)]',
                     'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background',
                     selected
@@ -399,8 +413,8 @@ export function RedTeamArenaView({
                           <span
                             className={
                               res.blocked
-                                ? 'text-emerald-800 dark:text-emerald-300'
-                                : 'text-red-700 dark:text-red-300'
+                                ? 'text-success-foreground'
+                                : 'text-critical-fg'
                             }
                           >
                             HTTP {res.httpStatus}
@@ -411,7 +425,7 @@ export function RedTeamArenaView({
                           <span
                             className={cn(
                               'block h-full rounded-full transition-[width] duration-300 ease-[var(--ease-out)]',
-                              res.blocked ? 'bg-emerald-500' : 'bg-destructive',
+                              res.blocked ? 'bg-success-foreground' : 'bg-destructive',
                             )}
                             style={{ width: `${latencyBarPct}%` }}
                           />
@@ -483,7 +497,7 @@ export function RedTeamArenaView({
 
               <div className="space-y-1.5 rounded-lg border border-border bg-muted/25 p-3.5">
                 <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-300" aria-hidden="true" />
+                  <ShieldCheck className="h-3.5 w-3.5 text-success-foreground" aria-hidden="true" />
                   Protocol Enforcement
                 </div>
                 <p className="leading-relaxed text-muted-foreground">{current.defenseMechanism}</p>
@@ -552,7 +566,7 @@ export function RedTeamArenaView({
                     >
                       {copiedId === current.id ? (
                         <>
-                          <Check className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-300" aria-hidden="true" />
+                          <Check className="h-3.5 w-3.5 text-success-foreground" aria-hidden="true" />
                           Copied
                         </>
                       ) : (
@@ -613,9 +627,9 @@ export function RedTeamArenaView({
                           <span key={`${current.id}-${i}`}>
                             <span
                               className={cn(
-                                tone === 'block' && 'font-semibold text-red-700 dark:text-red-300',
+                                tone === 'block' && 'font-semibold text-critical-fg',
                                 tone === 'pass' &&
-                                  'font-semibold text-emerald-800 dark:text-emerald-300',
+                                  'font-semibold text-success-foreground',
                                 tone === 'step' && 'font-medium text-info-foreground',
                               )}
                             >
@@ -659,6 +673,50 @@ export function RedTeamArenaView({
           </Card>
         </div>
       )}
+
+      {/* Declarative Firewall Rules Engine (SCR-089) */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Declarative Firewall Rules Engine</CardTitle>
+          <CardDescription>
+            Deterministic pre-transaction predicate rules evaluated on every x402 order and sub-agent signature.
+          </CardDescription>
+        </CardHeader>
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Rule ID</TableHead>
+              <TableHead>Safeguard</TableHead>
+              <TableHead>Predicate Expression</TableHead>
+              <TableHead>30d Blocks</TableHead>
+              <TableHead>Mode</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {(fwRulesQuery.data?.firewallRules ?? []).map((rule) => (
+              <TableRow key={rule.ruleId}>
+                <TableCell className="font-mono-tabular font-semibold">{rule.ruleId}</TableCell>
+                <TableCell className="font-medium text-foreground">{rule.title}</TableCell>
+                <TableCell className="font-mono-tabular text-[11px] text-muted-foreground">
+                  {rule.expression}
+                </TableCell>
+                <TableCell className="font-mono-tabular">{rule.hits30d.toLocaleString()}</TableCell>
+                <TableCell>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void handleToggleFwRule(rule.ruleId, rule.enforcement)}
+                  >
+                    <Badge variant={rule.enforcement === 'ENFORCED' ? 'success' : 'warning'}>
+                      {rule.enforcement}
+                    </Badge>
+                  </Button>
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </Card>
     </div>
   );
 }

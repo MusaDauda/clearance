@@ -341,7 +341,7 @@ export function ComplianceStudioView({
               <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
                 PII Invariant
               </div>
-              <div className="mt-1 font-mono-tabular text-xs font-semibold text-emerald-800 dark:text-emerald-300">
+              <div className="mt-1 font-mono-tabular text-xs font-semibold text-success-foreground">
                 raw_pii_stored = FALSE
               </div>
               <div className="mt-0.5 text-[11px] text-muted-foreground">
@@ -381,7 +381,7 @@ export function ComplianceStudioView({
             <a
               href={pdfHref}
               download="clearance-article12-dossier.pdf"
-              className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-border bg-card px-3 text-xs font-medium text-foreground shadow-2xs transition-[transform,background-color,border-color,color,opacity] duration-150 ease-[var(--ease-out)] hover:bg-accent active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background"
+              className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-[2px] border border-border-strong bg-card px-3 text-xs font-medium text-foreground transition-[transform,background-color,border-color,color,opacity] duration-150 ease-[var(--ease-out)] hover:bg-accent active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background"
             >
               <Download className="h-3.5 w-3.5" aria-hidden="true" />
               Download PDF
@@ -470,7 +470,7 @@ export function ComplianceStudioView({
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-medium text-foreground">Storage Constraint</span>
-                      <span className="font-mono-tabular font-medium text-emerald-800 dark:text-emerald-300">
+                      <span className="font-mono-tabular font-medium text-success-foreground">
                         raw_pii_stored = FALSE (CHECK)
                       </span>
                     </div>
@@ -595,7 +595,7 @@ export function ComplianceStudioView({
                     'transition-[background-color,border-color,color] duration-150',
                     'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                     active
-                      ? 'border-ring bg-card text-foreground shadow-2xs'
+                      ? 'border-border-strong bg-card text-foreground'
                       : 'border-border bg-muted/40 text-muted-foreground hover:bg-card/80 hover:text-foreground',
                   )}
                 >
@@ -818,7 +818,7 @@ export function ComplianceStudioView({
                     >
                       {copiedKey === 'payload' ? (
                         <>
-                          <Check className="h-3 w-3 text-emerald-700 dark:text-emerald-300" aria-hidden="true" />
+                          <Check className="h-3 w-3 text-success-foreground" aria-hidden="true" />
                           Copied
                         </>
                       ) : (
@@ -877,7 +877,7 @@ export function ComplianceStudioView({
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2">
                       <dt className="text-muted-foreground">PII Check</dt>
-                      <dd className="font-mono-tabular font-medium text-emerald-800 dark:text-emerald-300">
+                      <dd className="font-mono-tabular font-medium text-success-foreground">
                         raw_pii_stored: false
                       </dd>
                     </div>

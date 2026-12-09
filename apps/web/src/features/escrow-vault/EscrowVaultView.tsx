@@ -242,7 +242,7 @@ function DigestRow({
               className="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               {copied ? (
-                <Check className="h-3 w-3 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
+                <Check className="h-3 w-3 text-success-foreground" aria-hidden="true" />
               ) : (
                 <Copy className="h-3 w-3" aria-hidden="true" />
               )}
@@ -664,7 +664,7 @@ export function EscrowVaultView({
 
       <section
         aria-label="Escrow vault metrics"
-        className="grid grid-cols-1 divide-y divide-border/70 rounded-xl border border-border bg-card shadow-2xs sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-4 lg:divide-x"
+        className="grid grid-cols-1 divide-y divide-border rounded-[2px] border border-border bg-card sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-4 lg:divide-x"
       >
         <div className="flex flex-col justify-between gap-1 px-5 py-4 sm:border-b sm:border-r sm:border-border/70 lg:border-b-0 lg:border-r-0">
           <span className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
@@ -691,7 +691,7 @@ export function EscrowVaultView({
           >
             {formatEurMinor(metrics.releasedMinor, 'tEURQ')}
           </span>
-          <span className="font-mono-tabular text-[11px] text-emerald-700 dark:text-emerald-400">
+          <span className="font-mono-tabular text-[11px] text-success-foreground">
             {metrics.releasedCount} settled {metrics.releasedCount === 1 ? 'receipt' : 'receipts'}
           </span>
         </div>
@@ -705,7 +705,7 @@ export function EscrowVaultView({
             className={cn(
               'font-mono-tabular text-lg font-semibold tracking-tight',
               metrics.refundableCount > 0
-                ? 'text-red-700 dark:text-red-300'
+                ? 'text-critical-fg'
                 : 'text-foreground',
             )}
           >
@@ -729,7 +729,7 @@ export function EscrowVaultView({
             Contract &lt;{contractLabel}&gt;
           </span>
           <span className="inline-flex items-center gap-1.5 font-mono-tabular text-[11px] text-muted-foreground">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
+            <span className="h-1.5 w-1.5 rounded-full bg-success-foreground" aria-hidden="true" />
             1s SLA ticker · €0.00 gas
           </span>
         </div>
@@ -943,9 +943,9 @@ export function EscrowVaultView({
                                 className={cn(
                                   'font-mono-tabular font-medium',
                                   isRefundable
-                                    ? 'text-red-700 dark:text-red-300'
+                                    ? 'text-critical-fg'
                                     : urgent
-                                      ? 'text-amber-700 dark:text-amber-300'
+                                      ? 'text-warning-foreground'
                                       : 'text-foreground',
                                 )}
                               >
@@ -969,8 +969,8 @@ export function EscrowVaultView({
                                     isRefundable
                                       ? 'bg-destructive'
                                       : urgent
-                                        ? 'bg-amber-500'
-                                        : 'bg-emerald-500'
+                                        ? 'bg-warning-foreground'
+                                        : 'bg-success-foreground'
                                   }
                                 />
                               </MeterTrack>
@@ -1285,10 +1285,10 @@ export function EscrowVaultView({
                         className={cn(
                           'font-mono-tabular font-medium',
                           selectedEntry.isRefundable
-                            ? 'text-red-700 dark:text-red-300'
+                            ? 'text-critical-fg'
                             : selectedEntry.isActive
                               ? 'text-foreground'
-                              : 'text-emerald-700 dark:text-emerald-400',
+                              : 'text-success-foreground',
                         )}
                       >
                         {selectedEntry.isActive
@@ -1310,8 +1310,8 @@ export function EscrowVaultView({
                             selectedEntry.isRefundable
                               ? 'bg-destructive'
                               : selectedEntry.isActive && selectedEntry.slaPct <= 30
-                                ? 'bg-amber-500'
-                                : 'bg-emerald-500'
+                                ? 'bg-warning-foreground'
+                                : 'bg-success-foreground'
                           }
                         />
                       </MeterTrack>
@@ -1461,8 +1461,8 @@ export function EscrowVaultView({
                         <span
                           className={
                             customPayloadBytes >= 16
-                              ? 'text-emerald-700 dark:text-emerald-400'
-                              : 'text-red-700 dark:text-red-300'
+                              ? 'text-success-foreground'
+                              : 'text-critical-fg'
                           }
                         >
                           {customPayloadBytes} bytes {customPayloadBytes >= 16 ? '(ok)' : '(min 16)'}
@@ -1470,8 +1470,8 @@ export function EscrowVaultView({
                         <span
                           className={
                             customMarkerOk
-                              ? 'text-emerald-700 dark:text-emerald-400'
-                              : 'text-red-700 dark:text-red-300'
+                              ? 'text-success-foreground'
+                              : 'text-critical-fg'
                           }
                         >
                           marker {customMarkerOk ? 'matched' : 'missing'}

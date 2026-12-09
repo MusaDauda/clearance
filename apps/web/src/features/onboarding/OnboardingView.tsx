@@ -14,6 +14,7 @@ import { api, type TelemetryResponse } from '@/lib/api';
 import {
   connectBrowserWallet,
   hasBrowserWalletExtension,
+  submitBrowserWalletAnchorTx,
   type BrowserWalletConnection,
 } from '@/lib/wallet';
 import { cn, formatEurMinor, shortHash } from '@/lib/utils';
@@ -120,8 +121,9 @@ export function OnboardingView({
   );
   const [walletConnection, setWalletConnection] = useState<BrowserWalletConnection>(() => ({
     connected: false,
+    extensionAvailable: hasBrowserWalletExtension(),
     accountAddress: null,
-    mode: hasBrowserWalletExtension() ? 'browser_extension' : 'sponsored_demo_signer',
+    mode: hasBrowserWalletExtension() ? 'browser_extension' : 'local_principal_signer',
   }));
   const [issuedLeiVc, setIssuedLeiVc] = useState<{
     credentialId: string;
@@ -167,9 +169,9 @@ export function OnboardingView({
       } else {
         setNotice({
           variant: 'info',
-          title: 'Sponsored Demo Signer Active',
+          title: 'Protocol 10 Sponsored Signer Active',
           detail:
-            'No Concordium Browser Wallet extension connected — Protocol 10 gas sponsor co-signs demo transactions.',
+            'No Concordium Browser Wallet extension detected in this browser. Protocol 10 gas sponsor co-signs transactions.',
         });
       }
     } finally {
@@ -240,10 +242,34 @@ export function OnboardingView({
         } catch {
           // Softly ignore when offline or endpoint unavailable.
         }
+        let walletChainNote = '';
+        if (walletConnection.connected && walletConnection.accountAddress) {
+          const prep = await api.chainPrepareTx({
+            senderAddress: walletConnection.accountAddress,
+            kind: 'register_data',
+            anchorTag: 'LEI_BADGE_ANCHOR',
+            anchorPayload: { corporateLei: normalizedLei, badgeId: res.data.badgeId },
+          });
+          if (prep.ok && prep.data.prepared) {
+            const sent = await submitBrowserWalletAnchorTx({
+              accountAddress: walletConnection.accountAddress,
+              dataHex: prep.data.prepared.dataHex,
+            });
+            if (sent.submitted && sent.txHash) {
+              await api.chainRecordWalletTx({
+                principalAccount: account,
+                walletAddress: walletConnection.accountAddress,
+                txHash: sent.txHash,
+                actionLabel: `Anchored Corporate LEI ${normalizedLei}`,
+              });
+              walletChainNote = ` · On-chain tx ${shortHash(sent.txHash, 10, 6)}`;
+            }
+          }
+        }
         setNotice({
           variant: 'success',
           title: `Anchored CIS-8004 badge ${res.data.badgeId}`,
-          detail: `Bound corporate LEI ${res.data.corporateLei} · tx ${shortHash(res.data.txHash, 12, 8)}${vcNote}`,
+          detail: `Bound corporate LEI ${res.data.corporateLei} · tx ${shortHash(res.data.txHash, 12, 8)}${vcNote}${walletChainNote}`,
         });
         onChanged();
         setStep(3);
@@ -345,7 +371,7 @@ export function OnboardingView({
     <div className="space-y-5">
       <section
         aria-label="Onboarding progress"
-        className="rounded-xl border border-border bg-card p-2 shadow-2xs"
+        className="rounded-[2px] border border-border bg-card p-2"
       >
         <div className="grid gap-1.5 md:grid-cols-3">
           {STEPS.map((item) => {
@@ -403,7 +429,7 @@ export function OnboardingView({
                   </div>
                   {completed && (
                     <CheckCircle2
-                      className="h-4 w-4 shrink-0 text-emerald-700 dark:text-emerald-400"
+                      className="h-4 w-4 shrink-0 text-success-foreground"
                       aria-hidden="true"
                     />
                   )}
@@ -415,7 +441,7 @@ export function OnboardingView({
                     active
                       ? 'bg-ring'
                       : completed
-                        ? 'bg-emerald-600 dark:bg-emerald-500'
+                        ? 'bg-success-foreground'
                         : 'bg-secondary',
                   )}
                 />
@@ -627,8 +653,8 @@ export function OnboardingView({
                         className={cn(
                           'font-mono-tabular text-[11px] font-medium',
                           leiValid
-                            ? 'text-emerald-700 dark:text-emerald-400'
-                            : 'text-amber-800 dark:text-amber-300',
+                            ? 'text-success-foreground'
+                            : 'text-warning-foreground',
                         )}
                       >
                         {leiValid ? 'Valid ISO 17442 length' : 'Requires 20 alphanumeric chars'}
@@ -973,7 +999,7 @@ export function OnboardingView({
                     <Lock className="h-3 w-3 text-muted-foreground" aria-hidden="true" />
                     Web3ID Zero-PII Predicates
                   </span>
-                  <span className="font-mono-tabular text-[10px] text-emerald-700 dark:text-emerald-400">
+                  <span className="font-mono-tabular text-[10px] text-success-foreground">
                     raw_pii_stored = FALSE
                   </span>
                 </div>

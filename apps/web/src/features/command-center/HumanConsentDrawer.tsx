@@ -128,12 +128,12 @@ export function HumanConsentDrawer({
                   <span className="mt-0.5 shrink-0 bg-card">
                     {item.state === 'done' ? (
                       <CheckCircle2
-                        className="h-4 w-4 text-emerald-700 dark:text-emerald-400"
+                        className="h-4 w-4 text-success-foreground"
                         aria-hidden="true"
                       />
                     ) : item.state === 'paused' ? (
                       <PauseCircle
-                        className="h-4 w-4 text-amber-800 dark:text-amber-300"
+                        className="h-4 w-4 text-warning-foreground"
                         aria-hidden="true"
                       />
                     ) : (
@@ -218,7 +218,7 @@ export function HumanConsentDrawer({
           <div className="rounded-lg border border-border/80 bg-card p-3.5 text-[11px] leading-relaxed text-muted-foreground">
             <div className="mb-1 flex items-center gap-1.5 font-medium text-foreground">
               <ShieldCheck
-                className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400"
+                className="h-3.5 w-3.5 text-success-foreground"
                 aria-hidden="true"
               />
               Single-Order On-Chain Authorization

@@ -322,7 +322,7 @@ export function ReputationView({
     <div className="space-y-5">
       <section
         aria-label="Two-tier Sybil protection architecture"
-        className="grid divide-y divide-border/70 rounded-xl border border-border bg-card shadow-2xs md:grid-cols-2 md:divide-x md:divide-y-0"
+        className="grid divide-y divide-border rounded-[2px] border border-border bg-card md:grid-cols-2 md:divide-x md:divide-y-0"
       >
         <div className="space-y-2 px-5 py-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -343,7 +343,7 @@ export function ReputationView({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="flex items-center gap-2 text-sm font-semibold tracking-tight text-foreground">
               <Fingerprint
-                className="h-4 w-4 text-emerald-700 dark:text-emerald-400"
+                className="h-4 w-4 text-success-foreground"
                 aria-hidden="true"
               />
               Tier 2: Identity Nullifier Shield
@@ -360,7 +360,7 @@ export function ReputationView({
 
       <section
         aria-label="Live Sybil stress runner"
-        className="overflow-hidden rounded-xl border border-border bg-card shadow-2xs"
+        className="overflow-hidden rounded-[2px] border border-border bg-card"
       >
         <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
           <div className="space-y-1">
@@ -390,7 +390,7 @@ export function ReputationView({
         {simResult && (
           <div className="space-y-4 border-t border-border/70 bg-muted/20 px-5 py-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="inline-flex items-center gap-2 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+              <div className="inline-flex items-center gap-2 text-xs font-semibold text-success-foreground">
                 <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>
                   Sybil Brigade Collapsed in{' '}
@@ -414,7 +414,7 @@ export function ReputationView({
                 >
                   {copiedKey === 'sim-nullifier' ? (
                     <Check
-                      className="h-3 w-3 text-emerald-700 dark:text-emerald-400"
+                      className="h-3 w-3 text-success-foreground"
                       aria-hidden="true"
                     />
                   ) : (
@@ -460,7 +460,7 @@ export function ReputationView({
                 </div>
                 <Meter value={18} min={0} max={100} aria-label="Tier 1 remaining votes ratio">
                   <MeterTrack>
-                    <MeterIndicator className="bg-amber-500" />
+                    <MeterIndicator className="bg-warning-foreground" />
                   </MeterTrack>
                 </Meter>
                 <ArrowRight
@@ -504,7 +504,7 @@ export function ReputationView({
                 </div>
                 <Meter value={2} min={0} max={100} aria-label="Collapsed final vote count">
                   <MeterTrack>
-                    <MeterIndicator className="bg-emerald-500" />
+                    <MeterIndicator className="bg-success-foreground" />
                   </MeterTrack>
                 </Meter>
               </div>
@@ -671,7 +671,7 @@ export function ReputationView({
                           <div className="space-y-1">
                             <div className="inline-flex items-center gap-1.5 font-mono-tabular font-semibold text-foreground">
                               <Star
-                                className="h-3.5 w-3.5 fill-amber-500 text-amber-500"
+                                className="h-3.5 w-3.5 fill-current text-warning-foreground"
                                 aria-hidden="true"
                               />
                               <span>{ratingText} / 5.00</span>
@@ -683,7 +683,7 @@ export function ReputationView({
                               aria-label={`${seller.sellerDomain} average rating ${ratingText} out of 5`}
                             >
                               <MeterTrack>
-                                <MeterIndicator className="bg-amber-500" />
+                                <MeterIndicator className="bg-warning-foreground" />
                               </MeterTrack>
                             </Meter>
                           </div>
@@ -713,14 +713,14 @@ export function ReputationView({
                       </TableCell>
 
                       <TableCell className="font-mono-tabular text-[11px]">
-                        <span className="text-emerald-700 dark:text-emerald-400">
+                        <span className="text-success-foreground">
                           {seller.releasedCount} released
                         </span>
                         <span className="text-muted-foreground"> · </span>
                         <span
                           className={
                             seller.refundedTimeoutCount > 0
-                              ? 'text-amber-700 dark:text-amber-300'
+                              ? 'text-warning-foreground'
                               : 'text-muted-foreground'
                           }
                         >
@@ -863,7 +863,7 @@ export function ReputationView({
                         <Star
                           className={cn(
                             'h-3.5 w-3.5',
-                            filled ? 'fill-amber-500 text-amber-500' : 'text-muted-foreground',
+                            filled ? 'fill-current text-warning-foreground' : 'text-muted-foreground',
                           )}
                           aria-hidden="true"
                         />
@@ -921,7 +921,7 @@ export function ReputationView({
                   </Field>
                 </div>
                 <p className="flex items-start gap-2 text-[11px] leading-relaxed text-muted-foreground">
-                  <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
+                  <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-success-foreground" aria-hidden="true" />
                   <span>
                     Document attributes are HMAC-SHA256 hashed inside the nullifier verifier and zeroized in memory immediately after signing. No raw identity values are stored.
                   </span>
@@ -1029,7 +1029,7 @@ export function ReputationView({
                         aria-label={`${selectedSeller.sellerDomain} SLA release ratio`}
                       >
                         <MeterTrack>
-                          <MeterIndicator className="bg-emerald-500" />
+                          <MeterIndicator className="bg-success-foreground" />
                         </MeterTrack>
                       </Meter>
                     </div>
@@ -1069,7 +1069,7 @@ export function ReputationView({
                                       className={cn(
                                         'h-3 w-3',
                                         star <= filledCount
-                                          ? 'fill-amber-500 text-amber-500'
+                                          ? 'fill-current text-warning-foreground'
                                           : 'text-border',
                                       )}
                                       aria-hidden="true"
@@ -1110,7 +1110,7 @@ export function ReputationView({
                                 >
                                   {copiedKey === copyId ? (
                                     <Check
-                                      className="h-2.5 w-2.5 text-emerald-700 dark:text-emerald-400"
+                                      className="h-2.5 w-2.5 text-success-foreground"
                                       aria-hidden="true"
                                     />
                                   ) : (

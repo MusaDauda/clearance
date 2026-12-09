@@ -77,21 +77,21 @@ function stepIcon(status: 'passed' | 'pending' | 'paused' | 'blocked') {
     case 'passed':
       return (
         <CheckCircle2
-          className="h-4 w-4 shrink-0 text-emerald-700 dark:text-emerald-400"
+          className="h-4 w-4 shrink-0 text-success-foreground"
           aria-hidden="true"
         />
       );
     case 'paused':
       return (
         <PauseCircle
-          className="h-4 w-4 shrink-0 text-amber-800 dark:text-amber-300"
+          className="h-4 w-4 shrink-0 text-warning-foreground"
           aria-hidden="true"
         />
       );
     case 'blocked':
       return (
         <ShieldX
-          className="h-4 w-4 shrink-0 text-red-700 dark:text-red-400"
+          className="h-4 w-4 shrink-0 text-critical-fg"
           aria-hidden="true"
         />
       );
@@ -207,8 +207,8 @@ function TreasuryCashflowChart({
             className={cn(
               'font-medium',
               deltaEur < 0
-                ? 'text-amber-800 dark:text-amber-300'
-                : 'text-emerald-700 dark:text-emerald-400',
+                ? 'text-warning-foreground'
+                : 'text-success-foreground',
             )}
           >
             {deltaEur >= 0 ? '+' : '-'}
@@ -220,7 +220,7 @@ function TreasuryCashflowChart({
         </div>
       </div>
 
-      <div className="rounded-lg border border-border/70 bg-muted/20 px-2 pt-1.5 pb-1">
+      <div className="rounded-[2px] border border-border/70 bg-muted/20 px-2 pt-1.5 pb-1">
         <svg
           viewBox={`0 0 ${width} ${height}`}
           className="h-24 w-full overflow-visible"
@@ -974,7 +974,7 @@ export function CommandCenterView({
                         aria-pressed={selected}
                         onClick={() => setSelectedTraceId(trace.traceId)}
                         className={cn(
-                          'flex w-full min-h-12 cursor-pointer flex-col gap-1.5 rounded-lg border px-3 py-2.5 text-left',
+                          'flex w-full min-h-12 cursor-pointer flex-col gap-1.5 rounded-[2px] border px-3 py-2.5 text-left',
                           'transition-[background-color,border-color] duration-150',
                           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                           selected
@@ -1006,7 +1006,7 @@ export function CommandCenterView({
               </div>
 
               <div className="space-y-4 p-4 lg:col-span-7">
-                <div className="space-y-2 rounded-lg border border-border bg-muted/25 p-3.5 text-xs">
+                <div className="space-y-2 rounded-[2px] border border-border bg-muted/25 p-3.5 text-xs">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-mono-tabular font-semibold text-foreground">
                       Order #{activeTrace.orderId} · {activeTrace.merchantDomain}
@@ -1036,7 +1036,7 @@ export function CommandCenterView({
                   {activeTrace.steps.map((s, idx) => (
                     <li
                       key={s.step}
-                      className="relative rounded-lg border border-border/80 bg-card p-3"
+                      className="relative rounded-[2px] border border-border/80 bg-card p-3"
                     >
                       <div className="flex items-start gap-2.5">
                         <div className="mt-0.5 flex flex-col items-center">

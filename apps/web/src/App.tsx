@@ -1,52 +1,116 @@
 import { useCallback, useEffect, useState } from 'react';
 import { QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, type OperationalState, type RoutePath } from '@/lib/api';
+import {
+  api,
+  type ConsoleRoutePath,
+  type OperationalState,
+  type PublicRoutePath,
+  type RoutePath,
+} from '@/lib/api';
 import { appQueryClient, principalQueryKey, switchPrincipalSafely } from '@/lib/query-client';
 import { AppShell } from '@/components/AppShell';
+import { PublicLayout } from '@/components/PublicLayout';
 import { CommandPalette } from '@/components/CommandPalette';
 import { OperationalBoundary } from '@/components/OperationalBoundary';
+import { LandingAndProductPages } from '@/features/public/LandingAndProductPages';
+import { PricingCompanyAndContactPages } from '@/features/public/PricingCompanyAndContactPages';
+import { TrustDocsAndSupportPages } from '@/features/public/TrustDocsAndSupportPages';
+import { LegalAndAuthPages } from '@/features/public/LegalAndAuthPages';
+import { OverviewView } from '@/features/overview/OverviewView';
+import { TreasuryView } from '@/features/treasury/TreasuryView';
 import { OnboardingView } from '@/features/onboarding/OnboardingView';
 import { CommandCenterView } from '@/features/command-center/CommandCenterView';
+import { ApprovalsView } from '@/features/approvals/ApprovalsView';
+import { GatewayView } from '@/features/gateway/GatewayView';
 import { EscrowVaultView } from '@/features/escrow-vault/EscrowVaultView';
 import { ReputationView } from '@/features/reputation/ReputationView';
 import { RedTeamArenaView } from '@/features/red-team/RedTeamArenaView';
+import { DevelopersView } from '@/features/developers/DevelopersView';
 import { ComplianceStudioView } from '@/features/compliance/ComplianceStudioView';
+import { SettingsView } from '@/features/settings/SettingsView';
 
-const VALID_ROUTES: readonly RoutePath[] = [
+const PUBLIC_ROUTES: readonly PublicRoutePath[] = [
+  '/',
+  '/home',
+  '/product',
+  '/product/firewall',
+  '/product/gateway',
+  '/product/web3id',
+  '/enterprise',
+  '/pricing',
+  '/customers/nordic-clearing',
+  '/company',
+  '/contact',
+  '/trust',
+  '/status',
+  '/docs',
+  '/support',
+  '/legal/terms',
+  '/legal/privacy',
+  '/legal/dpa',
+  '/legal/compliance',
+  '/legal/sla',
+  '/legal/aup',
+  '/signin',
+];
+
+const CONSOLE_ROUTES: readonly ConsoleRoutePath[] = [
+  '/overview',
+  '/treasury',
   '/onboarding',
   '/command',
+  '/approvals',
+  '/gateway',
   '/escrow',
   '/reputation',
   '/red-team',
+  '/developers',
   '/compliance',
+  '/settings',
 ];
 
-const ROUTE_TITLES: Record<RoutePath, string> = {
-  '/onboarding': 'Onboarding & House Rules',
+const CONSOLE_TITLES: Record<ConsoleRoutePath, string> = {
+  '/overview': 'Executive Overview',
+  '/treasury': 'Treasury & Spend Instruments',
+  '/onboarding': 'Onboarding',
   '/command': 'Command Center',
+  '/approvals': '402 Approvals & Spend Rules',
+  '/gateway': 'x402 Gateway & Merchants',
   '/escrow': 'Escrow Vault',
   '/reputation': 'Reputation Ledger',
   '/red-team': 'Red-Team Arena',
+  '/developers': 'Developer Workbench',
   '/compliance': 'Article 12 Dossier',
+  '/settings': 'Organization & Billing',
 };
 
-function readRouteFromLocation(): RoutePath {
-  const path = window.location.pathname as RoutePath;
-  return VALID_ROUTES.includes(path) ? path : '/command';
+function isPublicRoute(path: RoutePath): path is PublicRoutePath {
+  return (PUBLIC_ROUTES as readonly string[]).includes(path);
 }
 
-function ClearanceConsole() {
+function readRouteFromLocation(): RoutePath {
+  const raw = window.location.pathname.replace(/\/+$/, '') || '/';
+  if ((PUBLIC_ROUTES as readonly string[]).includes(raw)) {
+    return raw as PublicRoutePath;
+  }
+  if ((CONSOLE_ROUTES as readonly string[]).includes(raw)) {
+    return raw as ConsoleRoutePath;
+  }
+  return '/';
+}
+
+function ClearanceApplication() {
   const queryClient = useQueryClient();
-  const [route, setRoute] = useState<RoutePath>(() => {
-    const initial = readRouteFromLocation();
-    if (window.location.pathname === '/') {
-      window.history.replaceState(null, '', '/command');
-    }
-    return initial;
-  });
+  const [route, setRoute] = useState<RoutePath>(() => readRouteFromLocation());
   const [activePrincipal, setActivePrincipal] = useState<string>('');
   const [opState, setOpState] = useState<OperationalState>('live');
-  const [theme, setTheme] = useState<'dark' | 'light'>('dark');
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
+    try {
+      return window.sessionStorage.getItem('clearance.theme') === 'light' ? 'light' : 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [killSwitchOpen, setKillSwitchOpen] = useState(false);
   const [delegateOpenRequest, setDelegateOpenRequest] = useState(0);
@@ -57,6 +121,7 @@ function ClearanceConsole() {
     if (window.location.pathname !== next) {
       window.history.pushState(null, '', next);
     }
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   }, []);
 
   useEffect(() => {
@@ -68,6 +133,11 @@ function ClearanceConsole() {
   useEffect(() => {
     const root = document.documentElement;
     root.classList.toggle('dark', theme === 'dark');
+    try {
+      window.sessionStorage.setItem('clearance.theme', theme);
+    } catch {
+      // Ignore storage restrictions.
+    }
   }, [theme]);
 
   useEffect(() => {
@@ -89,20 +159,23 @@ function ClearanceConsole() {
     void queryClient.invalidateQueries();
   }, [queryClient]);
 
+  const inConsole = !isPublicRoute(route);
+
   useEffect(() => {
-    if (typeof EventSource === 'undefined') return;
+    if (!inConsole || typeof EventSource === 'undefined') return;
     const source = new EventSource('/api/v1/events/stream');
     source.onmessage = () => {
       void queryClient.invalidateQueries();
     };
     return () => source.close();
-  }, [queryClient]);
+  }, [queryClient, inConsole]);
 
   const scopeKey = activePrincipal || 'default';
 
   const telemetryQuery = useQuery({
     queryKey: principalQueryKey(scopeKey, 'telemetry'),
     queryFn: () => api.telemetry(activePrincipal || undefined),
+    enabled: inConsole,
   });
 
   const resolvedPrincipal =
@@ -111,13 +184,17 @@ function ClearanceConsole() {
   const topologyQuery = useQuery({
     queryKey: principalQueryKey(scopeKey, 'swarm'),
     queryFn: () => api.topology(resolvedPrincipal || undefined),
-    enabled: route === '/command' || route === '/onboarding',
+    enabled:
+      route === '/overview' ||
+      route === '/command' ||
+      route === '/onboarding' ||
+      route === '/gateway',
   });
 
   const escalationsQuery = useQuery({
     queryKey: principalQueryKey(scopeKey, 'consent'),
     queryFn: () => api.escalations(resolvedPrincipal || undefined),
-    enabled: route === '/command',
+    enabled: route === '/overview' || route === '/command' || route === '/approvals',
   });
 
   const escrowsQuery = useQuery({
@@ -141,7 +218,7 @@ function ClearanceConsole() {
   const complianceQuery = useQuery({
     queryKey: [...principalQueryKey(scopeKey, 'compliance'), auditCategory],
     queryFn: () => api.complianceEvents(resolvedPrincipal || undefined, auditCategory),
-    enabled: route === '/compliance',
+    enabled: route === '/compliance' || route === '/overview',
   });
 
   const handleSwitchPrincipal = useCallback(
@@ -179,6 +256,63 @@ function ClearanceConsole() {
     setDelegateOpenRequest((count) => count + 1);
   }, [navigate]);
 
+  const toggleTheme = useCallback(() => {
+    setTheme((t) => (t === 'dark' ? 'light' : 'dark'));
+  }, []);
+
+  if (isPublicRoute(route)) {
+    return (
+      <>
+        <PublicLayout
+          route={route}
+          onNavigate={navigate}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          onOpenPalette={() => setPaletteOpen(true)}
+        >
+          {(route === '/' ||
+            route === '/home' ||
+            route === '/product' ||
+            route === '/product/firewall' ||
+            route === '/product/gateway' ||
+            route === '/product/web3id' ||
+            route === '/enterprise') && (
+            <LandingAndProductPages route={route} onNavigate={navigate} />
+          )}
+          {(route === '/pricing' ||
+            route === '/customers/nordic-clearing' ||
+            route === '/company' ||
+            route === '/contact') && (
+            <PricingCompanyAndContactPages route={route} onNavigate={navigate} />
+          )}
+          {(route === '/trust' ||
+            route === '/status' ||
+            route === '/docs' ||
+            route === '/support') && (
+            <TrustDocsAndSupportPages route={route} onNavigate={navigate} />
+          )}
+          {(route.startsWith('/legal/') || route === '/signin') && (
+            <LegalAndAuthPages route={route} onNavigate={navigate} />
+          )}
+        </PublicLayout>
+
+        <CommandPalette
+          open={paletteOpen}
+          onOpenChange={setPaletteOpen}
+          onNavigate={navigate}
+          onOpenKillSwitch={() => {
+            navigate('/command');
+            setKillSwitchOpen(true);
+          }}
+          onResetDemo={handleResetDemo}
+          onQuickFaucet={handleQuickFaucet}
+          onQuickDelegate={handleQuickDelegate}
+        />
+      </>
+    );
+  }
+
+  const consoleRoute = route as ConsoleRoutePath;
   const effectiveOpState: OperationalState =
     opState !== 'live'
       ? opState
@@ -191,7 +325,7 @@ function ClearanceConsole() {
   return (
     <>
       <AppShell
-        route={route}
+        route={consoleRoute}
         onNavigate={navigate}
         telemetry={telemetryQuery.data}
         activePrincipal={resolvedPrincipal}
@@ -199,7 +333,7 @@ function ClearanceConsole() {
         opState={opState}
         onChangeOpState={setOpState}
         theme={theme}
-        onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+        onToggleTheme={toggleTheme}
         killSwitchOpen={killSwitchOpen}
         onKillSwitchOpenChange={setKillSwitchOpen}
         onConfirmKillSwitch={handleConfirmKillSwitch}
@@ -207,21 +341,34 @@ function ClearanceConsole() {
       >
         <OperationalBoundary
           state={effectiveOpState}
-          sectionTitle={ROUTE_TITLES[route]}
+          sectionTitle={CONSOLE_TITLES[consoleRoute]}
           onRecover={() => {
             setOpState('live');
             invalidateAll();
           }}
           onResetDemo={handleResetDemo}
         >
-          {route === '/onboarding' && (
+          {consoleRoute === '/overview' && (
+            <OverviewView
+              telemetry={telemetryQuery.data}
+              handshakes={topologyQuery.data?.recentHandshakes ?? []}
+              escalations={escalationsQuery.data?.escalations ?? []}
+              auditEvents={complianceQuery.data?.events ?? []}
+              onNavigate={navigate}
+              onChanged={invalidateAll}
+            />
+          )}
+          {consoleRoute === '/treasury' && (
+            <TreasuryView principalAccount={resolvedPrincipal} onChanged={invalidateAll} />
+          )}
+          {consoleRoute === '/onboarding' && (
             <OnboardingView
               telemetry={telemetryQuery.data}
               onChanged={invalidateAll}
               onGoCommand={() => navigate('/command')}
             />
           )}
-          {route === '/command' && (
+          {consoleRoute === '/command' && (
             <CommandCenterView
               principal={topologyQuery.data?.principal ?? telemetryQuery.data?.principal}
               telemetry={telemetryQuery.data}
@@ -232,14 +379,28 @@ function ClearanceConsole() {
               onChanged={invalidateAll}
             />
           )}
-          {route === '/escrow' && (
+          {consoleRoute === '/approvals' && (
+            <ApprovalsView
+              principalAccount={resolvedPrincipal}
+              escalations={escalationsQuery.data?.escalations ?? []}
+              onChanged={invalidateAll}
+            />
+          )}
+          {consoleRoute === '/gateway' && (
+            <GatewayView
+              principalAccount={resolvedPrincipal}
+              handshakes={topologyQuery.data?.recentHandshakes ?? []}
+              onChanged={invalidateAll}
+            />
+          )}
+          {consoleRoute === '/escrow' && (
             <EscrowVaultView
               escrows={escrowsQuery.data?.escrows ?? []}
               contract={escrowsQuery.data?.contract}
               onChanged={invalidateAll}
             />
           )}
-          {route === '/reputation' && (
+          {consoleRoute === '/reputation' && (
             <ReputationView
               sellers={reputationQuery.data?.sellers ?? []}
               contract={reputationQuery.data?.contract}
@@ -247,14 +408,21 @@ function ClearanceConsole() {
               onChanged={invalidateAll}
             />
           )}
-          {route === '/red-team' && (
+          {consoleRoute === '/red-team' && (
             <RedTeamArenaView
               scenarios={redTeamQuery.data?.scenarios ?? []}
               principalAccount={resolvedPrincipal}
               onChanged={invalidateAll}
             />
           )}
-          {route === '/compliance' && (
+          {consoleRoute === '/developers' && (
+            <DevelopersView
+              principalAccount={resolvedPrincipal}
+              telemetry={telemetryQuery.data}
+              onChanged={invalidateAll}
+            />
+          )}
+          {consoleRoute === '/compliance' && (
             <ComplianceStudioView
               principalAccount={resolvedPrincipal}
               events={complianceQuery.data?.events ?? []}
@@ -262,6 +430,9 @@ function ClearanceConsole() {
               onChangeCategory={setAuditCategory}
               zkReceiptCount={complianceQuery.data?.zkReceipts.length ?? 0}
             />
+          )}
+          {consoleRoute === '/settings' && (
+            <SettingsView principalAccount={resolvedPrincipal} onChanged={invalidateAll} />
           )}
         </OperationalBoundary>
       </AppShell>
@@ -282,7 +453,7 @@ function ClearanceConsole() {
 export function App() {
   return (
     <QueryClientProvider client={appQueryClient}>
-      <ClearanceConsole />
+      <ClearanceApplication />
     </QueryClientProvider>
   );
 }

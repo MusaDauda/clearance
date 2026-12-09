@@ -448,8 +448,8 @@ export function DelegateAgentDialog({
                   className={cn(
                     'font-mono-tabular font-medium',
                     isKeyValid
-                      ? 'text-emerald-700 dark:text-emerald-400'
-                      : 'text-amber-800 dark:text-amber-300',
+                      ? 'text-success-foreground'
+                      : 'text-warning-foreground',
                   )}
                 >
                   {cleanKey.length} / {expectedLength}
@@ -609,7 +609,7 @@ export function DelegateAgentDialog({
               </Field>
             </div>
             {!capsValid && (
-              <p className="text-[11px] font-medium text-red-700 dark:text-red-300">
+              <p className="text-[11px] font-medium text-critical-fg">
                 Daily cap must be greater than or equal to the per-transaction cap (minimum €1.00).
               </p>
             )}

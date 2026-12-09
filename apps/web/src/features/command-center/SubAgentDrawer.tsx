@@ -373,7 +373,7 @@ export function SubAgentDrawer({
                 </Field>
               </div>
               {!capsValid ? (
-                <p className="text-[11px] font-medium text-red-700 dark:text-red-300">
+                <p className="text-[11px] font-medium text-critical-fg">
                   Daily cap must be greater than or equal to the per-transaction cap (both &gt; €0).
                 </p>
               ) : (
@@ -385,7 +385,7 @@ export function SubAgentDrawer({
 
             <div className="flex items-center justify-between gap-3 rounded-lg border border-destructive/35 bg-destructive/8 p-3.5">
               <div className="space-y-0.5">
-                <div className="text-xs font-semibold text-red-700 dark:text-red-300">
+                <div className="text-xs font-semibold text-critical-fg">
                   Permanent Revocation
                 </div>
                 <p className="text-[11px] text-muted-foreground">
