@@ -15,6 +15,11 @@ import { registerReputationRoutes } from './routes/reputation.js';
 import { registerComplianceRoutes } from './routes/compliance.js';
 import { registerRedTeamRoutes } from './routes/red-team.js';
 import { registerLeiRoutes } from './routes/lei.js';
+import { registerTreasuryRoutes } from './routes/treasury.js';
+import { registerPolicyRoutes } from './routes/policies.js';
+import { registerMerchantRoutes } from './routes/merchants.js';
+import { registerDeveloperRoutes } from './routes/developers.js';
+import { registerCompanyRoutes } from './routes/company.js';
 
 export interface BuiltServer {
   readonly app: FastifyInstance;
@@ -58,6 +63,37 @@ export async function buildServer(configOverride?: Partial<AppConfig>): Promise<
   await registerComplianceRoutes(app, ctx);
   await registerRedTeamRoutes(app, ctx);
   await registerLeiRoutes(app, ctx);
+  await registerTreasuryRoutes(app, ctx);
+  await registerPolicyRoutes(app, ctx);
+  await registerMerchantRoutes(app, ctx);
+  await registerDeveloperRoutes(app, ctx);
+  await registerCompanyRoutes(app, ctx);
+
+  app.addHook('onResponse', async (req, reply) => {
+    const rawUrl = req.url.split('?')[0] ?? req.url;
+    if (
+      !rawUrl.startsWith('/api/v1/') ||
+      rawUrl.startsWith('/api/v1/events/stream') ||
+      rawUrl.startsWith('/api/v1/developers/logs') ||
+      rawUrl === '/api/v1/telemetry'
+    ) {
+      return;
+    }
+    ctx.store.requestLogs.unshift({
+      logId: `req_${String(req.id)}_${Date.now().toString(36)}`,
+      method: req.method,
+      path: rawUrl,
+      statusCode: reply.statusCode,
+      latencyMs: Math.round(reply.elapsedTime * 10) / 10,
+      principalAccount: ctx.getPrincipalOrDefault(),
+      traceRef: `tr_${String(req.id)}`,
+      summary: `${req.method} ${rawUrl} -> HTTP ${reply.statusCode}`,
+      createdAtIso: new Date().toISOString(),
+    });
+    if (ctx.store.requestLogs.length > 60) {
+      ctx.store.requestLogs.length = 60;
+    }
+  });
 
   app.addHook('onClose', async () => {
     ctx.slaWatcher.stop();

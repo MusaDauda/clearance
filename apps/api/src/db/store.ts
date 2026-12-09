@@ -182,6 +182,181 @@ export interface WebhookOutboxRecord {
   payloadSha256: string;
   summary: string;
   createdAtIso: string;
+  replayedCount?: number;
+  lastAttemptIso?: string;
+}
+
+export interface SpendInstrumentRecord {
+  instrumentId: string;
+  principalAccount: string;
+  label: string;
+  assignedAgentHandle: string;
+  rail: 'cis2_teurq_escrow' | 'plt_direct' | 'native_ccd_escrow';
+  perTxLimitMinor: number;
+  monthlyLimitMinor: number;
+  spentMonthMinor: number;
+  allowedCategories: string[];
+  status: 'Active' | 'Frozen';
+  createdAtIso: string;
+}
+
+export interface CustodianSweepPolicy {
+  principalAccount: string;
+  enabled: boolean;
+  targetReserveMinor: number;
+  sweepThresholdMinor: number;
+  custodianName: string;
+  custodianIbanMasked: string;
+  settlementRail: 'EURQ_PLT' | 'SEPA_INSTANT';
+  schedule: 'HOURLY' | 'EOD_1700_CET' | 'MANUAL';
+  lastSweepAtIso: string;
+}
+
+export interface SpendPolicyRuleRecord {
+  ruleId: string;
+  principalAccount: string;
+  name: string;
+  priority: number;
+  minAmountMinor: number;
+  maxAmountMinor: number | null;
+  categories: string[];
+  action: 'AUTO_APPROVE_ZK' | 'REQUIRE_HUMAN_402' | 'HARD_BLOCK';
+  approverRole: string;
+  enabled: boolean;
+  updatedAtIso: string;
+}
+
+export interface FirewallRuleRecord {
+  ruleId: string;
+  title: string;
+  category: 'ORIGIN' | 'ZK_SESSION' | 'EPOCH' | 'ESCROW_SCHEMA' | 'SYBIL';
+  expression: string;
+  httpRejectionCode: string;
+  enforcement: 'ENFORCED' | 'SHADOW';
+  hits30d: number;
+  lastTriggeredIso: string;
+}
+
+export interface MerchantSkuItem {
+  skuId: string;
+  title: string;
+  unitPriceMinor: number;
+  currency: 'tEURQ' | 'EURQ';
+  settlementRail: 'cis2_teurq_escrow' | 'plt_direct';
+  slaSeconds: number;
+  schemaMarker: string;
+}
+
+export interface MerchantCatalogProfile {
+  domain: string;
+  displayName: string;
+  category: 'Market Data' | 'Cloud Compute' | 'Energy Grid' | 'Telemetry API' | 'Quarantined';
+  jurisdiction: string;
+  corporateLei: string;
+  badgeId: string;
+  verified: boolean;
+  uptime90dPct: number;
+  medianRevealMs: number;
+  settled30dMinor: number;
+  skus: MerchantSkuItem[];
+}
+
+export interface DeveloperApiKeyRecord {
+  keyId: string;
+  principalAccount: string;
+  name: string;
+  prefix: string;
+  environment: 'live' | 'test';
+  scopes: string[];
+  status: 'Active' | 'Revoked';
+  lastUsedIso: string | null;
+  createdAtIso: string;
+}
+
+export interface WebhookEndpointRecord {
+  endpointId: string;
+  principalAccount: string;
+  url: string;
+  signingSecretMasked: string;
+  subscribedEvents: string[];
+  status: 'Active' | 'Paused';
+  successRatePct: number;
+  createdAtIso: string;
+}
+
+export interface ApiRequestLogRecord {
+  logId: string;
+  method: string;
+  path: string;
+  statusCode: number;
+  latencyMs: number;
+  principalAccount: string;
+  traceRef: string;
+  summary: string;
+  createdAtIso: string;
+}
+
+export interface SupportCaseRecord {
+  caseId: string;
+  principalAccount: string;
+  severity: 'P1' | 'P2' | 'P3' | 'P4';
+  category: 'Domain Verification' | '402 Escalation' | 'Escrow SLA' | 'Protocol 10 Sponsor' | 'Compliance Dossier';
+  subject: string;
+  description: string;
+  requesterEmail: string;
+  diagnosticRef: string;
+  status: 'Open' | 'Investigating' | 'Resolved';
+  slaTargetMinutes: number;
+  createdAtIso: string;
+}
+
+export interface ContactInquiryRecord {
+  inquiryId: string;
+  fullName: string;
+  workEmail: string;
+  companyName: string;
+  corporateLei: string;
+  monthlyVolumeBand: string;
+  message: string;
+  createdAtIso: string;
+}
+
+export interface OrganizationSettingsRecord {
+  principalAccount: string;
+  legalEntityName: string;
+  corporateLei: string;
+  jurisdiction: string;
+  samlSsoEnabled: boolean;
+  samlIdpEntityId: string;
+  scimDirectorySync: boolean;
+  hardwarePasskeyRequired: boolean;
+  dualControlThresholdMinor: number;
+  dossierRetentionYears: number;
+  updatedAtIso: string;
+}
+
+export interface TeamMemberRecord {
+  memberId: string;
+  principalAccount: string;
+  fullName: string;
+  email: string;
+  role: 'Treasury Principal' | 'Policy Architect' | 'Security Auditor' | 'Developer';
+  mfaMethod: 'YubiKey WebAuthn' | 'Passkey Enclave' | 'SAML Hardware MFA';
+  status: 'Active' | 'Invited';
+  joinedAtIso: string;
+}
+
+export interface BillingInvoiceRecord {
+  invoiceId: string;
+  principalAccount: string;
+  periodLabel: string;
+  planName: string;
+  baseFeeMinor: number;
+  meteredClearingFeeMinor: number;
+  sponsoredGasCreditMinor: number;
+  totalMinor: number;
+  status: 'Paid' | 'Open';
+  issuedAtIso: string;
 }
 
 export class InMemoryStore {
@@ -199,6 +374,19 @@ export class InMemoryStore {
   public readonly handshakes: HandshakeTraceRecord[] = [];
   public readonly leiCredentials = new Map<string, CorporateLeiVcRecord>();
   public readonly webhookOutbox: WebhookOutboxRecord[] = [];
+  public readonly spendInstruments = new Map<string, SpendInstrumentRecord>();
+  public readonly sweepPolicies = new Map<string, CustodianSweepPolicy>();
+  public readonly spendPolicyRules = new Map<string, SpendPolicyRuleRecord>();
+  public readonly firewallRules = new Map<string, FirewallRuleRecord>();
+  public readonly merchantProfiles = new Map<string, MerchantCatalogProfile>();
+  public readonly apiKeys = new Map<string, DeveloperApiKeyRecord>();
+  public readonly webhookEndpoints = new Map<string, WebhookEndpointRecord>();
+  public readonly requestLogs: ApiRequestLogRecord[] = [];
+  public readonly supportCases: SupportCaseRecord[] = [];
+  public readonly contactInquiries: ContactInquiryRecord[] = [];
+  public readonly orgSettings = new Map<string, OrganizationSettingsRecord>();
+  public readonly teamMembers = new Map<string, TeamMemberRecord>();
+  public readonly billingInvoices: BillingInvoiceRecord[] = [];
   public nextOrderId = 4100;
 
   allocateOrderId(): number {
