@@ -164,13 +164,13 @@ export function LandingAndProductPages({
         <div className="grid items-start gap-12 lg:grid-cols-12">
           <div className="space-y-6 lg:col-span-7">
             <div className="inline-flex items-center gap-2 rounded-[2px] border border-border bg-card px-2.5 py-1 text-xs text-muted-foreground">
-              <span>Identity-anchored clearinghouse for autonomous software agents</span>
+              <span>Spending controls for AI agents</span>
             </div>
             <h1 className="font-serif-editorial text-4xl leading-[1.08] font-normal text-foreground sm:text-5xl lg:text-[54px]">
-              Let software agents pay for APIs and compute without risking your treasury.
+              Give your AI agents a budget for APIs and data.
             </h1>
             <p className="max-w-2xl text-base leading-relaxed text-muted-foreground">
-              Clearance sits between your AI or trading agents and external vendors. It verifies who every seller actually is, enforces automatic Euro spending caps, holds large orders for human sign-off, and locks payments in safe-deposit escrow until valid data is delivered.
+              Set what each agent can spend and when someone needs to approve a purchase. Try the Treasury pilot on Concordium Testnet to see a wallet top-up go from approval to a finalized receipt.
             </p>
             <div className="flex flex-wrap items-center gap-3 pt-1">
               <Button size="lg" onClick={() => onNavigate('/overview')}>
