@@ -251,5 +251,195 @@ describe('Expanded institutional clearinghouse API routes', () => {
     expect(prepared.json().prepared.protocolVersion).toBe('10');
     expect(prepared.json().prepared.browserWalletRequest.type).toBe('RegisterData');
     expect(JSON.parse(prepared.json().prepared.signableJson).payload.type).toBe('registerData');
+
+    const preparedUpdate = await app.inject({
+      method: 'POST',
+      url: '/api/v1/chain/prepare-tx',
+      payload: {
+        senderAddress: defaultSender,
+        kind: 'update_contract',
+        contractIndex: 12852,
+        contractSubindex: 0,
+        receiveName: 'clearance_escrow.lock_escrow',
+        parameterHex: '01020304',
+        amountMicroCcd: 0,
+        maxEnergy: 25_000,
+      },
+    });
+    expect(preparedUpdate.statusCode).toBe(200);
+    expect(preparedUpdate.json().prepared.browserWalletRequest.type).toBe('Update');
+    expect(preparedUpdate.json().prepared.browserWalletRequest.payload.message).toBe('01020304');
+
+    const badReceiveName = await app.inject({
+      method: 'POST',
+      url: '/api/v1/chain/prepare-tx',
+      payload: {
+        senderAddress: defaultSender,
+        kind: 'update_contract',
+        contractIndex: 12852,
+        receiveName: 'missing_contract_prefix',
+      },
+    });
+    expect(badReceiveName.statusCode).toBe(400);
+    expect(badReceiveName.json().code).toBe('INVALID_RECEIVE_NAME');
+
+    const badParamHex = await app.inject({
+      method: 'POST',
+      url: '/api/v1/chain/prepare-tx',
+      payload: {
+        senderAddress: defaultSender,
+        kind: 'update_contract',
+        contractIndex: 12852,
+        receiveName: 'clearance_escrow.lock_escrow',
+        parameterHex: 'abc',
+      },
+    });
+    expect(badParamHex.statusCode).toBe(400);
+    expect(badParamHex.json().code).toBe('INVALID_PARAMETER_HEX');
+
+    const badSponsor = await app.inject({
+      method: 'POST',
+      url: '/api/v1/chain/prepare-tx',
+      payload: {
+        senderAddress: defaultSender,
+        sponsorAddress: 'not-a-valid-concordium-address',
+        kind: 'register_data',
+      },
+    });
+    expect(badSponsor.statusCode).toBe(400);
+    expect(badSponsor.json().code).toBe('INVALID_SPONSOR_ADDRESS');
+
+    const unsignedBroadcast = await app.inject({
+      method: 'POST',
+      url: '/api/v1/chain/broadcast',
+      payload: {
+        signableJson: prepared.json().prepared.signableJson,
+      },
+    });
+    expect(unsignedBroadcast.statusCode).toBe(400);
+    expect(unsignedBroadcast.json().code).toBe('MISSING_TRANSACTION_SIGNATURE');
+
+    const badManifestSchema = await app.inject({
+      method: 'POST',
+      url: '/api/v1/merchants/validate-manifest',
+      payload: {
+        domain: 'bloomberg-feed.io',
+        manifestJson: '{"domain": 123}',
+      },
+    });
+    expect(badManifestSchema.statusCode).toBe(200);
+    expect(badManifestSchema.json().valid).toBe(false);
+    expect(badManifestSchema.json().code).toBe('INVALID_MANIFEST_SCHEMA');
+  }, 30_000);
+
+  it('enforces frozen and capped virtual spend instruments and custom spend policy rules during live x402 checkout', async () => {
+    running = await buildServer();
+    const { app } = running;
+
+    // 1. Freeze @sub-agent-base-01's seeded CIS-2 spend instrument -> checkout must reject fail-closed (403)
+    const freezeRes = await app.inject({
+      method: 'PATCH',
+      url: '/api/v1/treasury/instruments/inst_base_market',
+      payload: { status: 'Frozen' },
+    });
+    expect(freezeRes.statusCode).toBe(200);
+
+    const blockedByFreeze = await app.inject({
+      method: 'POST',
+      url: '/api/v1/x402/checkout',
+      payload: {
+        agentId: 'sub-agent-base-01',
+        merchantDomain: 'bloomberg-feed.io',
+        amountMinor: 15_000_000,
+        useStandingSession: true,
+      },
+    });
+    expect(blockedByFreeze.statusCode).toBe(403);
+    expect(blockedByFreeze.json().code).toBe('SPEND_INSTRUMENT_FROZEN');
+
+    // Resume instrument and verify settled checkout increments spentMonthMinor
+    await app.inject({
+      method: 'PATCH',
+      url: '/api/v1/treasury/instruments/inst_base_market',
+      payload: { status: 'Active' },
+    });
+
+    const beforeTreasury = await app.inject({ method: 'GET', url: '/api/v1/treasury' });
+    const beforeSpent = beforeTreasury
+      .json()
+      .instruments.find((i: { instrumentId: string }) => i.instrumentId === 'inst_base_market')
+      .spentMonthMinor as number;
+
+    const settledRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/x402/checkout',
+      payload: {
+        agentId: 'sub-agent-base-01',
+        merchantDomain: 'bloomberg-feed.io',
+        amountMinor: 15_000_000,
+        useStandingSession: true,
+      },
+    });
+    expect(settledRes.statusCode).toBe(200);
+
+    const afterTreasury = await app.inject({ method: 'GET', url: '/api/v1/treasury' });
+    const afterSpent = afterTreasury
+      .json()
+      .instruments.find((i: { instrumentId: string }) => i.instrumentId === 'inst_base_market')
+      .spentMonthMinor as number;
+    expect(afterSpent).toBe(beforeSpent + 15_000_000);
+
+    // 2. Add a custom REQUIRE_HUMAN_402 rule for orders >= €20 -> €25 order must escalate to HTTP 402
+    const humanRule = await app.inject({
+      method: 'POST',
+      url: '/api/v1/policies/rules',
+      payload: {
+        name: 'Escalate Above EUR 20',
+        minAmountMinor: 20_000_000,
+        maxAmountMinor: 50_000_000,
+        action: 'REQUIRE_HUMAN_402',
+      },
+    });
+    expect(humanRule.statusCode).toBe(201);
+
+    const escalatedByRule = await app.inject({
+      method: 'POST',
+      url: '/api/v1/x402/checkout',
+      payload: {
+        agentId: 'sub-agent-base-01',
+        merchantDomain: 'bloomberg-feed.io',
+        amountMinor: 25_000_000,
+        useStandingSession: true,
+      },
+    });
+    expect(escalatedByRule.statusCode).toBe(402);
+    expect(escalatedByRule.json().code).toBe('HUMAN_CONSENT_REQUIRED');
+    expect(escalatedByRule.json().message).toContain('Escalate Above EUR 20');
+
+    // 3. Add a custom HARD_BLOCK rule for orders >= €35 -> €40 order must fail closed with HTTP 403
+    const blockRule = await app.inject({
+      method: 'POST',
+      url: '/api/v1/policies/rules',
+      payload: {
+        name: 'Freeze Above EUR 35',
+        minAmountMinor: 35_000_000,
+        maxAmountMinor: 50_000_000,
+        action: 'HARD_BLOCK',
+      },
+    });
+    expect(blockRule.statusCode).toBe(201);
+
+    const hardBlocked = await app.inject({
+      method: 'POST',
+      url: '/api/v1/x402/checkout',
+      payload: {
+        agentId: 'sub-agent-base-01',
+        merchantDomain: 'bloomberg-feed.io',
+        amountMinor: 40_000_000,
+        useStandingSession: true,
+      },
+    });
+    expect(hardBlocked.statusCode).toBe(403);
+    expect(hardBlocked.json().code).toBe('POLICY_RULE_HARD_BLOCK');
   });
 });

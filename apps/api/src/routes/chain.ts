@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import type { PrepareConcordiumTxInput } from '@clearance/sdk';
+import { ClearanceError, type PrepareConcordiumTxInput } from '@clearance/sdk';
 import type { ApiContext } from '../context.js';
 
 export async function registerChainRoutes(app: FastifyInstance, ctx: ApiContext): Promise<void> {
@@ -25,15 +25,16 @@ export async function registerChainRoutes(app: FastifyInstance, ctx: ApiContext)
     async (req) => {
       const envSponsorAccount = process.env.CONCORDIUM_SPONSOR_ACCOUNT?.trim();
       const envSponsorKey = process.env.CONCORDIUM_SPONSOR_PRIVATE_KEY?.trim();
+      const canUseServerSponsor = Boolean(
+        req.body.useServerSponsor && envSponsorAccount && envSponsorKey,
+      );
 
       const prepared = await ctx.liveChain.prepareTransaction({
         ...req.body,
         sponsorAddress:
-          req.body.sponsorAddress ??
-          (req.body.useServerSponsor && envSponsorAccount ? envSponsorAccount : undefined),
+          req.body.sponsorAddress ?? (canUseServerSponsor ? envSponsorAccount : undefined),
         sponsorPrivateKeyHex:
-          req.body.sponsorPrivateKeyHex ??
-          (req.body.useServerSponsor && envSponsorKey ? envSponsorKey : undefined),
+          req.body.sponsorPrivateKeyHex ?? (canUseServerSponsor ? envSponsorKey : undefined),
       });
       return { prepared };
     },
@@ -64,6 +65,13 @@ export async function registerChainRoutes(app: FastifyInstance, ctx: ApiContext)
       ctx.emitSse('chain.tx.broadcast', result);
       return result;
     } catch (err) {
+      if (err instanceof ClearanceError) {
+        return reply.status(err.status).send({
+          code: err.code,
+          message: err.message,
+          status: err.status,
+        });
+      }
       return reply.status(422).send({
         code: 'CHAIN_BROADCAST_REJECTED',
         message: err instanceof Error ? err.message : 'Concordium node rejected transaction broadcast',
@@ -78,6 +86,8 @@ export async function registerChainRoutes(app: FastifyInstance, ctx: ApiContext)
       walletAddress: string;
       txHash: string;
       actionLabel: string;
+      txType?: 'RegisterData' | 'Update';
+      contractAddress?: string;
     };
   }>('/api/v1/chain/record-wallet-tx', async (req, reply) => {
     const cleanHash = (req.body?.txHash ?? '').trim().replace(/^0x/i, '').toLowerCase();
@@ -94,11 +104,14 @@ export async function registerChainRoutes(app: FastifyInstance, ctx: ApiContext)
       principalAccount: principalAcc,
       category: 'DELEGATION',
       actor: req.body.walletAddress,
-      summary: `${req.body.actionLabel} (Browser Wallet tx ${cleanHash.slice(0, 12)}...)`,
+      resource: req.body.contractAddress ?? undefined,
+      summary: `${req.body.actionLabel} (Browser Wallet ${req.body.txType ?? 'RegisterData'} tx ${cleanHash.slice(0, 12)}...)`,
       txHash: cleanHash,
       payload: {
         walletAddress: req.body.walletAddress,
         txHash: cleanHash,
+        txType: req.body.txType ?? 'RegisterData',
+        contractAddress: req.body.contractAddress ?? null,
         ccdscanUrl,
         liveBrowserWallet: true,
       },

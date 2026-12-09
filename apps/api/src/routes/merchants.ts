@@ -191,12 +191,10 @@ export async function registerMerchantRoutes(app: FastifyInstance, ctx: ApiConte
       .toLowerCase();
     const fixture = ctx.merchants.get(host);
 
-    let parsedManifest = fixture?.manifest;
+    let parsedManifest: unknown = fixture?.manifest;
     if (req.body?.manifestJson?.trim()) {
       try {
-        parsedManifest = JSON.parse(req.body.manifestJson) as typeof fixture extends undefined
-          ? never
-          : NonNullable<typeof fixture>['manifest'];
+        parsedManifest = JSON.parse(req.body.manifestJson);
       } catch (err) {
         return {
           valid: false,
@@ -215,6 +213,24 @@ export async function registerMerchantRoutes(app: FastifyInstance, ctx: ApiConte
       }
     }
 
+    if (!parsedManifest && !ctx.config.offlineMode && /^[a-z0-9.-]+\.[a-z]{2,}$/.test(host)) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 2500);
+      try {
+        const res = await fetch(`https://${host}/.well-known/concordium-domain.json`, {
+          signal: controller.signal,
+          headers: { Accept: 'application/json' },
+        });
+        if (res.ok) {
+          parsedManifest = await res.json();
+        }
+      } catch {
+        // Fall through to MANIFEST_UNREACHABLE check below
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
     if (!parsedManifest) {
       return {
         valid: false,
@@ -226,19 +242,45 @@ export async function registerMerchantRoutes(app: FastifyInstance, ctx: ApiConte
             id: 'origin-fetch',
             label: 'HTTPS /.well-known/concordium-domain.json Discovery',
             passed: false,
-            detail: `No signed manifest found for ${host}`,
+            detail: `No signed manifest found for ${host}. Paste a concordium-domain.json payload to validate offline.`,
           },
         ],
       };
     }
 
-    const originMatch = parsedManifest.domain?.toLowerCase() === host;
-    const notExpired = Date.parse(parsedManifest.expiresAt) > Date.now();
+    if (
+      typeof parsedManifest !== 'object' ||
+      Array.isArray(parsedManifest) ||
+      typeof (parsedManifest as Record<string, unknown>).domain !== 'string' ||
+      typeof (parsedManifest as Record<string, unknown>).badgeId !== 'string' ||
+      typeof (parsedManifest as Record<string, unknown>).expiresAt !== 'string' ||
+      typeof (parsedManifest as Record<string, unknown>).publicKeyHex !== 'string' ||
+      typeof (parsedManifest as Record<string, unknown>).signatureHex !== 'string'
+    ) {
+      return {
+        valid: false,
+        domain: host,
+        code: 'INVALID_MANIFEST_SCHEMA',
+        latencyMs: Math.round((performance.now() - started) * 100) / 100,
+        checks: [
+          {
+            id: 'manifest-schema',
+            label: 'Concordium Domain Manifest Schema (v1)',
+            passed: false,
+            detail: 'Required string fields: domain, badgeId, expiresAt, publicKeyHex, signatureHex',
+          },
+        ],
+      };
+    }
+
+    const typedManifest = parsedManifest as NonNullable<typeof fixture>['manifest'];
+    const originMatch = typedManifest.domain.toLowerCase() === host;
+    const notExpired = Date.parse(typedManifest.expiresAt) > Date.now();
     try {
       const proof = await ctx.domainVerifier.verifyMerchantDomain({
         expectedOrigin: `https://${host}`,
-        expectedBadgeId: parsedManifest.badgeId,
-        manifest: parsedManifest,
+        expectedBadgeId: typedManifest.badgeId,
+        manifest: typedManifest,
         agentCard: fixture?.agentCard as unknown as Record<string, unknown> | undefined,
       });
       return {
@@ -252,19 +294,19 @@ export async function registerMerchantRoutes(app: FastifyInstance, ctx: ApiConte
             id: 'origin-match',
             label: 'Origin Hostname Binding',
             passed: originMatch,
-            detail: `https://${host} === manifest.domain (${parsedManifest.domain})`,
+            detail: `https://${host} === manifest.domain (${typedManifest.domain})`,
           },
           {
             id: 'expiry-window',
             label: 'Manifest Validity Window',
             passed: notExpired,
-            detail: `Expires ${parsedManifest.expiresAt}`,
+            detail: `Expires ${typedManifest.expiresAt}`,
           },
           {
             id: 'ed25519-sig',
             label: 'Ed25519 Signature & CIS-8004 Owner Key Match',
             passed: true,
-            detail: `Verified against badge ${parsedManifest.badgeId} (${parsedManifest.publicKeyHex.slice(0, 16)}...)`,
+            detail: `Verified against badge ${typedManifest.badgeId} (${typedManifest.publicKeyHex.slice(0, 16)}...)`,
           },
         ],
       };
@@ -283,13 +325,13 @@ export async function registerMerchantRoutes(app: FastifyInstance, ctx: ApiConte
             passed: originMatch,
             detail: originMatch
               ? `https://${host} matched manifest.domain`
-              : `Expected ${host} but manifest declared ${parsedManifest.domain}`,
+              : `Expected ${host} but manifest declared ${typedManifest.domain}`,
           },
           {
             id: 'expiry-window',
             label: 'Manifest Validity Window',
             passed: notExpired,
-            detail: `Expires ${parsedManifest.expiresAt}`,
+            detail: `Expires ${typedManifest.expiresAt}`,
           },
           {
             id: 'ed25519-sig',

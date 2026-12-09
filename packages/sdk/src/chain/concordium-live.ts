@@ -95,6 +95,7 @@ export class ConcordiumLiveBridge {
   private readonly port: number;
   private readonly network: 'testnet' | 'mainnet';
   private readonly timeoutMs: number;
+  private sharedClient: ConcordiumGRPCNodeClient | null = null;
   private cachedConsensus: { expiresAtMs: number; snapshot: LiveConsensusSnapshot } | null = null;
 
   constructor(options: {
@@ -116,12 +117,15 @@ export class ConcordiumLiveBridge {
   }
 
   private createClient(): ConcordiumGRPCNodeClient {
-    return new ConcordiumGRPCNodeClient(
-      this.host,
-      this.port,
-      credentials.createSsl(),
-      { timeout: this.timeoutMs },
-    );
+    if (!this.sharedClient) {
+      this.sharedClient = new ConcordiumGRPCNodeClient(
+        this.host,
+        this.port,
+        credentials.createSsl(),
+        { timeout: this.timeoutMs },
+      );
+    }
+    return this.sharedClient;
   }
 
   async getConsensusSnapshot(fallbackBlock?: {
@@ -335,6 +339,120 @@ export class ConcordiumLiveBridge {
       );
     }
 
+    let sponsorAddr: AccountAddress.Type | undefined;
+    if (input.sponsorAddress?.trim()) {
+      try {
+        sponsorAddr = AccountAddress.fromBase58(input.sponsorAddress.trim());
+      } catch {
+        throw new ClearanceError(
+          'INVALID_SPONSOR_ADDRESS',
+          'Invalid sponsor Concordium Base58Check address',
+          400,
+        );
+      }
+      if (input.sponsorPrivateKeyHex?.trim() && !/^[0-9a-fA-F]{64}$/.test(input.sponsorPrivateKeyHex.trim())) {
+        throw new ClearanceError(
+          'INVALID_SPONSOR_KEY',
+          'Sponsor private key must be a 64-character hex Ed25519 key',
+          400,
+        );
+      }
+    }
+
+    let validatedUpdate: {
+      contractIndex: number;
+      subindexNum: number;
+      parsedReceiveName: ReceiveName.Type;
+      cleanParamHex: string;
+      parsedParam: Parameter.Type;
+      amountMicro: number;
+      maxEnergyNum: number;
+    } | null = null;
+
+    if (input.kind === 'update_contract') {
+      if (
+        input.contractIndex === undefined ||
+        !Number.isInteger(input.contractIndex) ||
+        input.contractIndex < 0
+      ) {
+        throw new ClearanceError(
+          'INVALID_CONTRACT_INDEX',
+          'contractIndex must be a non-negative integer for update_contract transactions',
+          400,
+        );
+      }
+      const subindexNum = input.contractSubindex ?? 0;
+      if (!Number.isInteger(subindexNum) || subindexNum < 0) {
+        throw new ClearanceError(
+          'INVALID_CONTRACT_SUBINDEX',
+          'contractSubindex must be a non-negative integer',
+          400,
+        );
+      }
+      if (!input.receiveName?.trim()) {
+        throw new ClearanceError(
+          'INVALID_RECEIVE_NAME',
+          'receiveName is required in <contract_name>.<entrypoint> format',
+          400,
+        );
+      }
+      let parsedReceiveName: ReceiveName.Type;
+      try {
+        parsedReceiveName = ReceiveName.fromString(input.receiveName.trim());
+      } catch {
+        throw new ClearanceError(
+          'INVALID_RECEIVE_NAME',
+          'receiveName must follow Concordium <contract_name>.<entrypoint> format',
+          400,
+        );
+      }
+
+      const cleanParamHex = (input.parameterHex ?? '').trim().replace(/^0x/i, '').toLowerCase();
+      if (!/^([0-9a-f]{2})*$/.test(cleanParamHex)) {
+        throw new ClearanceError(
+          'INVALID_PARAMETER_HEX',
+          'parameterHex must be an even-length hexadecimal string',
+          400,
+        );
+      }
+      let parsedParam: Parameter.Type;
+      try {
+        parsedParam = Parameter.fromHexString(cleanParamHex);
+      } catch {
+        throw new ClearanceError(
+          'INVALID_PARAMETER_HEX',
+          'parameterHex exceeds maximum Concordium contract parameter size',
+          400,
+        );
+      }
+
+      const amountMicro = input.amountMicroCcd ?? 0;
+      if (!Number.isFinite(amountMicro) || amountMicro < 0 || !Number.isInteger(amountMicro)) {
+        throw new ClearanceError(
+          'INVALID_CCD_AMOUNT',
+          'amountMicroCcd must be a non-negative integer',
+          400,
+        );
+      }
+      const maxEnergyNum = input.maxEnergy ?? 25_000;
+      if (!Number.isFinite(maxEnergyNum) || maxEnergyNum < 1 || !Number.isInteger(maxEnergyNum)) {
+        throw new ClearanceError(
+          'INVALID_ENERGY_LIMIT',
+          'maxEnergy must be a positive integer',
+          400,
+        );
+      }
+      validatedUpdate = {
+        contractIndex: input.contractIndex,
+        subindexNum,
+        parsedReceiveName,
+        cleanParamHex,
+        parsedParam,
+        amountMicro,
+        maxEnergyNum,
+      };
+    }
+
     let nonceVal = 1n;
     let onChainAccountFound = false;
     try {
@@ -363,23 +481,25 @@ export class ConcordiumLiveBridge {
     let sponsored = false;
     let sponsorAddressOut: string | null = null;
 
-    if (input.kind === 'update_contract' && input.contractIndex !== undefined && input.receiveName) {
+    if (validatedUpdate) {
       const builder = Transaction.updateContract(
         {
-          amount: CcdAmount.fromMicroCcd(BigInt(input.amountMicroCcd ?? 0)),
-          address: ContractAddress.create(BigInt(input.contractIndex), BigInt(input.contractSubindex ?? 0)),
-          receiveName: ReceiveName.fromString(input.receiveName),
-          message: Parameter.fromHexString(input.parameterHex ?? ''),
+          amount: CcdAmount.fromMicroCcd(BigInt(validatedUpdate.amountMicro)),
+          address: ContractAddress.create(
+            BigInt(validatedUpdate.contractIndex),
+            BigInt(validatedUpdate.subindexNum),
+          ),
+          receiveName: validatedUpdate.parsedReceiveName,
+          message: validatedUpdate.parsedParam,
         },
-        Energy.create(BigInt(input.maxEnergy ?? 25_000)),
+        Energy.create(BigInt(validatedUpdate.maxEnergyNum)),
       ).addMetadata({ sender, nonce, expiry });
 
-      if (input.sponsorAddress) {
-        const sponsorAddr = AccountAddress.fromBase58(input.sponsorAddress.trim());
+      if (sponsorAddr && input.sponsorAddress) {
         sponsorAddressOut = input.sponsorAddress.trim();
         sponsored = true;
         let v1 = builder.addSponsor(sponsorAddr).build();
-        if (input.sponsorPrivateKeyHex) {
+        if (input.sponsorPrivateKeyHex?.trim()) {
           v1 = (await Transaction.sponsor(
             v1,
             buildBasicAccountSigner(input.sponsorPrivateKeyHex.trim()),
@@ -404,14 +524,14 @@ export class ConcordiumLiveBridge {
         browserWalletRequest: {
           type: 'Update',
           payload: {
-            amount: String(input.amountMicroCcd ?? 0),
+            amount: String(validatedUpdate.amountMicro),
             address: {
-              index: input.contractIndex,
-              subindex: input.contractSubindex ?? 0,
+              index: validatedUpdate.contractIndex,
+              subindex: validatedUpdate.subindexNum,
             },
-            receiveName: input.receiveName,
-            maxContractExecutionEnergy: input.maxEnergy ?? 25_000,
-            message: input.parameterHex ?? '',
+            receiveName: input.receiveName!.trim(),
+            maxContractExecutionEnergy: validatedUpdate.maxEnergyNum,
+            message: validatedUpdate.cleanParamHex,
           },
         },
         ccdscanAccountUrl: `${this.ccdscanBaseUrl}/?dcount=1&dentity=account&daddress=${encodeURIComponent(input.senderAddress.trim())}`,
@@ -427,12 +547,11 @@ export class ConcordiumLiveBridge {
       ),
     }).addMetadata({ sender, nonce, expiry });
 
-    if (input.sponsorAddress) {
-      const sponsorAddr = AccountAddress.fromBase58(input.sponsorAddress.trim());
+    if (sponsorAddr && input.sponsorAddress) {
       sponsorAddressOut = input.sponsorAddress.trim();
       sponsored = true;
       let v1 = regBuilder.addSponsor(sponsorAddr).build();
-      if (input.sponsorPrivateKeyHex) {
+      if (input.sponsorPrivateKeyHex?.trim()) {
         v1 = (await Transaction.sponsor(
           v1,
           buildBasicAccountSigner(input.sponsorPrivateKeyHex.trim()),
@@ -471,13 +590,50 @@ export class ConcordiumLiveBridge {
     txHash: string;
     ccdscanUrl: string;
   }> {
-    let signable = Transaction.fromJSONString(params.signableJson, Transaction.signableFromJSON);
-    let finalized: Transaction.Finalized;
+    let rawParsed: Record<string, unknown>;
+    let signable: Transaction.Signable;
+    try {
+      rawParsed = JSON.parse(params.signableJson) as Record<string, unknown>;
+      signable = Transaction.fromJSONString(params.signableJson, Transaction.signableFromJSON);
+    } catch {
+      throw new ClearanceError(
+        'INVALID_SIGNABLE_TRANSACTION',
+        'Malformed Concordium signable transaction JSON',
+        400,
+      );
+    }
 
-    if (params.senderPrivateKeyHex?.trim()) {
-      const signer = buildBasicAccountSigner(params.senderPrivateKeyHex.trim());
-      finalized = await Transaction.signAndFinalize(signable, signer);
+    let finalized: Transaction.Finalized;
+    const cleanKey = params.senderPrivateKeyHex?.trim().replace(/^0x/i, '');
+    if (cleanKey) {
+      if (!/^[0-9a-fA-F]{64}$/.test(cleanKey)) {
+        throw new ClearanceError(
+          'INVALID_SIGNER_KEY',
+          'Sender private key must be a 64-character hex Ed25519 signing key',
+          400,
+        );
+      }
+      try {
+        const signer = buildBasicAccountSigner(cleanKey);
+        finalized = await Transaction.signAndFinalize(signable, signer);
+      } catch (err) {
+        throw new ClearanceError(
+          'MISSING_TRANSACTION_SIGNATURE',
+          err instanceof Error ? err.message : 'Unable to finalize transaction signatures',
+          400,
+        );
+      }
     } else {
+      const sigObj = rawParsed.signatures;
+      const hasSignatures =
+        typeof sigObj === 'object' && sigObj !== null && Object.keys(sigObj).length > 0;
+      if (!hasSignatures) {
+        throw new ClearanceError(
+          'MISSING_TRANSACTION_SIGNATURE',
+          'Transaction has no sender signature. Supply a funded 64-hex Ed25519 sender key or sign via Concordium Browser Wallet.',
+          400,
+        );
+      }
       finalized = Transaction.finalize(signable);
     }
 

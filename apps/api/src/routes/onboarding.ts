@@ -140,6 +140,16 @@ export async function registerOnboardingRoutes(app: FastifyInstance, ctx: ApiCon
 
     principal.autoSpendCapMinor = autoCap;
     principal.dailySwarmCapMinor = dailyCap;
+    const tier1Rule = ctx.store.spendPolicyRules.get('pol_tier1_auto');
+    if (tier1Rule && tier1Rule.principalAccount === account) {
+      tier1Rule.maxAmountMinor = autoCap;
+      tier1Rule.updatedAtIso = new Date().toISOString();
+    }
+    const tier2Rule = ctx.store.spendPolicyRules.get('pol_tier2_cosign');
+    if (tier2Rule && tier2Rule.principalAccount === account) {
+      tier2Rule.minAmountMinor = autoCap + 1;
+      tier2Rule.updatedAtIso = new Date().toISOString();
+    }
     if (req.body?.allowedCountries?.length) {
       principal.allowedCountries = req.body.allowedCountries.map((c) => c.toUpperCase()).sort();
     }

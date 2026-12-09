@@ -259,7 +259,7 @@ export async function registerCheckoutRoutes(app: FastifyInstance, ctx: ApiConte
       };
     }
 
-    // Step 3: Evaluate tiered standing consent policy (<= €50 auto vs > €50 human co-sign).
+    // Step 3: Enforce Virtual Spend Instruments, Tiered Spend Policy Rules, and standing consent policy.
     const session = ctx.store.sessions.get(agent.agentId);
     if (!session) {
       throw new ClearanceError(
@@ -269,12 +269,165 @@ export async function registerCheckoutRoutes(app: FastifyInstance, ctx: ApiConte
       );
     }
 
-    const decision = ctx.consentRouter.evaluateOrder({
+    const matchingInstruments = [...ctx.store.spendInstruments.values()].filter(
+      (inst) =>
+        inst.principalAccount === principalAcc &&
+        inst.assignedAgentHandle.replace(/^@/, '') === agentKey &&
+        inst.rail === rail,
+    );
+    const frozenInstrument = matchingInstruments.find((inst) => inst.status === 'Frozen');
+    if (frozenInstrument) {
+      const msg = `Spend instrument "${frozenInstrument.label}" assigned to ${agent.handle} is frozen`;
+      const trace: HandshakeTraceRecord = {
+        traceId: `tr_${randomUUID().slice(0, 8)}`,
+        orderRef,
+        orderId: numericOrderId,
+        principalAccount: principalAcc,
+        agentHandle: agent.handle,
+        merchantDomain: merchantHost,
+        amountMinor,
+        currency: rail === 'native_ccd_escrow' ? 'CCD' : rail === 'plt_direct' ? 'EURQ' : 'tEURQ',
+        status: 'BLOCKED',
+        steps: [
+          {
+            step: 'domain',
+            label: 'Merchant Domain Verified',
+            status: 'passed',
+            detail: `${merchantHost} matched Ed25519 manifest in ${domainProof.latencyMs}ms`,
+          },
+          {
+            step: 'eligibility',
+            label: 'Spend Instrument Frozen',
+            status: 'blocked',
+            detail: msg,
+          },
+          { step: 'escrow', label: 'Safe-Deposit Skipped', status: 'pending', detail: '€0.00 locked' },
+          { step: 'reveal', label: 'Settlement Aborted', status: 'pending', detail: 'Aborted before payment' },
+        ],
+        createdAtIso: new Date().toISOString(),
+      };
+      ctx.store.handshakes.unshift(trace);
+      ctx.logAudit({
+        principalAccount: principalAcc,
+        category: 'CONSENT',
+        summary: `Blocked Order #${numericOrderId}: ${msg} (€0.00 spent)`,
+        txHash: null,
+        payload: { instrumentId: frozenInstrument.instrumentId, orderId: numericOrderId, amountMinor },
+      });
+      throw new ClearanceError('SPEND_INSTRUMENT_FROZEN', msg, 403);
+    }
+
+    const activeInstrument =
+      matchingInstruments.length > 0
+        ? matchingInstruments[matchingInstruments.length - 1]
+        : undefined;
+    if (
+      activeInstrument &&
+      activeInstrument.spentMonthMinor + amountMinor > activeInstrument.monthlyLimitMinor
+    ) {
+      const remainingEur = (
+        Math.max(0, activeInstrument.monthlyLimitMinor - activeInstrument.spentMonthMinor) /
+        1_000_000
+      ).toFixed(2);
+      const msg = `Order exceeds monthly allocation on "${activeInstrument.label}" (€${remainingEur} remaining)`;
+      ctx.logAudit({
+        principalAccount: principalAcc,
+        category: 'CONSENT',
+        summary: `Blocked Order #${numericOrderId}: ${msg}`,
+        txHash: null,
+        payload: { instrumentId: activeInstrument.instrumentId, orderId: numericOrderId, amountMinor },
+      });
+      throw new ClearanceError('SPEND_INSTRUMENT_MONTHLY_CAP_EXCEEDED', msg, 403);
+    }
+
+    const matchingRules = [...ctx.store.spendPolicyRules.values()]
+      .filter(
+        (r) =>
+          r.principalAccount === principalAcc &&
+          r.enabled &&
+          amountMinor >= r.minAmountMinor &&
+          (r.maxAmountMinor === null || amountMinor <= r.maxAmountMinor),
+      )
+      .sort((a, b) => a.priority - b.priority);
+
+    const hardBlockRule = matchingRules.find((r) => r.action === 'HARD_BLOCK');
+    if (hardBlockRule) {
+      const msg = `Blocked by spend policy rule "${hardBlockRule.name}"`;
+      const trace: HandshakeTraceRecord = {
+        traceId: `tr_${randomUUID().slice(0, 8)}`,
+        orderRef,
+        orderId: numericOrderId,
+        principalAccount: principalAcc,
+        agentHandle: agent.handle,
+        merchantDomain: merchantHost,
+        amountMinor,
+        currency: rail === 'native_ccd_escrow' ? 'CCD' : rail === 'plt_direct' ? 'EURQ' : 'tEURQ',
+        status: 'BLOCKED',
+        steps: [
+          {
+            step: 'domain',
+            label: 'Merchant Domain Verified',
+            status: 'passed',
+            detail: `${merchantHost} matched Ed25519 manifest in ${domainProof.latencyMs}ms`,
+          },
+          {
+            step: 'eligibility',
+            label: 'Blocked by Spend Policy',
+            status: 'blocked',
+            detail: msg,
+          },
+          { step: 'escrow', label: 'Safe-Deposit Skipped', status: 'pending', detail: '€0.00 locked' },
+          { step: 'reveal', label: 'Settlement Aborted', status: 'pending', detail: 'Aborted before payment' },
+        ],
+        createdAtIso: new Date().toISOString(),
+      };
+      ctx.store.handshakes.unshift(trace);
+      ctx.logAudit({
+        principalAccount: principalAcc,
+        category: 'CONSENT',
+        summary: `Blocked Order #${numericOrderId}: ${msg} (€0.00 spent)`,
+        txHash: null,
+        payload: { ruleId: hardBlockRule.ruleId, ruleName: hardBlockRule.name, amountMinor },
+      });
+      throw new ClearanceError('POLICY_RULE_HARD_BLOCK', msg, 403);
+    }
+
+    const humanRule = matchingRules.find(
+      (r) => r.action === 'REQUIRE_HUMAN_402' && r.ruleId !== 'pol_tier2_cosign',
+    );
+    const exceedsInstrumentAutoCap = Boolean(
+      activeInstrument && amountMinor > activeInstrument.perTxLimitMinor,
+    );
+    const forceHumanEscalation = Boolean(humanRule || exceedsInstrumentAutoCap);
+
+    let decision = ctx.consentRouter.evaluateOrder({
       receipt: session,
       amountMinor,
       categoryBit: req.body?.categoryBit ?? 1,
-      commitSpend: true,
+      commitSpend: !forceHumanEscalation,
     });
+
+    if (decision.decision !== 'HUMAN_CONSENT_REQUIRED' && forceHumanEscalation) {
+      const threshold =
+        exceedsInstrumentAutoCap && activeInstrument
+          ? activeInstrument.perTxLimitMinor
+          : humanRule
+            ? Math.max(0, humanRule.minAmountMinor)
+            : session.perTxAutoCapMinor;
+      const reason =
+        exceedsInstrumentAutoCap && activeInstrument
+          ? `Order amount exceeds spend instrument "${activeInstrument.label}" per-order limit (€${(activeInstrument.perTxLimitMinor / 1_000_000).toFixed(2)})`
+          : `Escalated by spend policy rule "${humanRule!.name}"`;
+      decision = {
+        decision: 'HUMAN_CONSENT_REQUIRED',
+        tier: 2,
+        escalationId: `esc_${randomUUID().slice(0, 10)}`,
+        reason,
+        requiredEntrypoint: 'approve_high_value_order',
+        amountMinor,
+        thresholdMinor: threshold,
+      };
+    }
 
     if (decision.decision === 'HUMAN_CONSENT_REQUIRED') {
       const escalation: ConsentEscalationRecord = {
@@ -395,6 +548,9 @@ export async function registerCheckoutRoutes(app: FastifyInstance, ctx: ApiConte
     }
     principal.teurqBalanceMinor = Math.max(0, principal.teurqBalanceMinor - amountMinor);
     agent.spentTodayMinor += amountMinor;
+    if (activeInstrument) {
+      activeInstrument.spentMonthMinor += amountMinor;
+    }
 
     let finalRecord = locked.record;
     let revealTxHash: string | null = null;
@@ -450,7 +606,7 @@ export async function registerCheckoutRoutes(app: FastifyInstance, ctx: ApiConte
           step: 'escrow',
           label: rail === 'plt_direct' ? 'Direct PLT Transfer' : 'Safe-Deposit Locked',
           status: 'passed',
-          detail: `€${(amountMinor / 1_000_000).toFixed(2)} via ${rail} (€0.00 user gas — sponsored)`,
+          detail: `€${(amountMinor / 1_000_000).toFixed(2)} via ${rail} (€0.00 user gas, sponsored)`,
           proof: { lockTxHash: locked.sponsoredTx.transactionHash },
         },
         {
@@ -570,6 +726,20 @@ export async function registerCheckoutRoutes(app: FastifyInstance, ctx: ApiConte
       });
 
       principal.teurqBalanceMinor = Math.max(0, principal.teurqBalanceMinor - escalation.amountMinor);
+      if (agent) {
+        agent.spentTodayMinor += escalation.amountMinor;
+        const matchingInsts = [...ctx.store.spendInstruments.values()].filter(
+          (inst) =>
+            inst.principalAccount === escalation.principalAccount &&
+            inst.assignedAgentHandle.replace(/^@/, '') === agent.handle.replace(/^@/, '') &&
+            inst.rail === 'cis2_teurq_escrow' &&
+            inst.status === 'Active',
+        );
+        const latestInst = matchingInsts[matchingInsts.length - 1];
+        if (latestInst) {
+          latestInst.spentMonthMinor += escalation.amountMinor;
+        }
+      }
       const reviewerNote = req.body?.reviewerNote?.trim() || null;
       escalation.status = 'APPROVED';
       escalation.approvalTxHash = approvalTx.transactionHash;

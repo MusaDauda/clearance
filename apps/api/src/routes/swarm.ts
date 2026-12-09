@@ -448,6 +448,20 @@ export async function registerSwarmRoutes(app: FastifyInstance, ctx: ApiContext)
 
     agent.perTxCapMinor = nextPerTx;
     agent.dailyCapMinor = nextDaily;
+    if (body?.perTxCapMinor !== undefined) {
+      for (const inst of ctx.store.spendInstruments.values()) {
+        if (
+          inst.principalAccount === account &&
+          inst.assignedAgentHandle.replace(/^@/, '') === agent.agentId &&
+          inst.rail === 'cis2_teurq_escrow'
+        ) {
+          inst.perTxLimitMinor = nextPerTx;
+          if (inst.monthlyLimitMinor < nextPerTx) {
+            inst.monthlyLimitMinor = Math.max(inst.monthlyLimitMinor, nextDaily);
+          }
+        }
+      }
+    }
     if (body?.allowedCategories !== undefined) agent.allowedCategories = body.allowedCategories;
     if (body?.categories !== undefined) agent.categories = body.categories;
     if (body?.label?.trim()) agent.label = body.label.trim();
