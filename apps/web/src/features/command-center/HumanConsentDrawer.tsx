@@ -112,7 +112,7 @@ export function HumanConsentDrawer({
             <AlertDescription>{escalation.reason}</AlertDescription>
           </Alert>
 
-          <div className="rounded-lg border border-border/80 bg-card p-3.5">
+          <div className="rounded-[2px] border border-border/80 bg-card p-3.5">
             <h3 className="mb-3 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
               Approval Timeline
             </h3>
@@ -151,7 +151,7 @@ export function HumanConsentDrawer({
             </ol>
           </div>
 
-          <dl className="space-y-2.5 rounded-lg border border-border bg-muted/25 p-4 text-xs">
+          <dl className="space-y-2.5 rounded-[2px] border border-border bg-muted/25 p-4 text-xs">
             <div className="flex justify-between gap-3">
               <dt className="text-muted-foreground">Requested Amount</dt>
               <dd
@@ -215,7 +215,7 @@ export function HumanConsentDrawer({
             </FieldDescription>
           </Field>
 
-          <div className="rounded-lg border border-border/80 bg-card p-3.5 text-[11px] leading-relaxed text-muted-foreground">
+          <div className="rounded-[2px] border border-border/80 bg-card p-3.5 text-[11px] leading-relaxed text-muted-foreground">
             <div className="mb-1 flex items-center gap-1.5 font-medium text-foreground">
               <ShieldCheck
                 className="h-3.5 w-3.5 text-success-foreground"

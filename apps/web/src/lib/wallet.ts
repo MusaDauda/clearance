@@ -1,3 +1,5 @@
+import { useSyncExternalStore } from 'react';
+
 export type WalletConnectionMode = 'browser_extension' | 'local_principal_signer';
 
 export interface BrowserWalletConnection {
@@ -7,10 +9,18 @@ export interface BrowserWalletConnection {
   mode: WalletConnectionMode;
 }
 
+export interface BrowserWalletTxRequest {
+  readonly type: 'RegisterData' | 'Update';
+  readonly payload: Record<string, unknown>;
+}
+
 export interface ConcordiumInjectedProvider {
   connect: () => Promise<string | undefined>;
   getMostRecentlySelectedAccount?: () => Promise<string | undefined>;
-  signMessage?: (accountAddress: string, message: string | Record<string, unknown>) => Promise<Record<string, Record<string, string>>>;
+  signMessage?: (
+    accountAddress: string,
+    message: string | Record<string, unknown>,
+  ) => Promise<Record<string, Record<string, string>>>;
   sendTransaction?: (
     accountAddress: string,
     type: string | number,
@@ -28,6 +38,105 @@ declare global {
   }
 }
 
+const WALLET_STORAGE_KEY = 'clearance.wallet.address';
+const listeners = new Set<() => void>();
+let providerListenersBound = false;
+
+function readInitialWalletState(): BrowserWalletConnection {
+  const ext = hasBrowserWalletExtension();
+  try {
+    const saved =
+      typeof window !== 'undefined' ? window.sessionStorage.getItem(WALLET_STORAGE_KEY) : null;
+    if (ext && saved && saved.trim().length > 0) {
+      return {
+        connected: true,
+        extensionAvailable: true,
+        accountAddress: saved.trim(),
+        mode: 'browser_extension',
+      };
+    }
+  } catch {
+    // Ignore storage restrictions.
+  }
+  return {
+    connected: false,
+    extensionAvailable: ext,
+    accountAddress: null,
+    mode: 'local_principal_signer',
+  };
+}
+
+let walletState: BrowserWalletConnection = {
+  connected: false,
+  extensionAvailable: false,
+  accountAddress: null,
+  mode: 'local_principal_signer',
+};
+
+function ensureInitialized() {
+  if (typeof window === 'undefined') return;
+  const ext = hasBrowserWalletExtension();
+  if (walletState.extensionAvailable !== ext && !walletState.connected) {
+    walletState = readInitialWalletState();
+  }
+  if (ext && !providerListenersBound && window.concordium?.on) {
+    providerListenersBound = true;
+    window.concordium.on('accountChanged', (nextAccount: unknown) => {
+      if (typeof nextAccount === 'string' && nextAccount.trim().length > 0) {
+        updateWalletState({
+          connected: true,
+          extensionAvailable: true,
+          accountAddress: nextAccount.trim(),
+          mode: 'browser_extension',
+        });
+      }
+    });
+    window.concordium.on('accountDisconnected', () => {
+      updateWalletState({
+        connected: false,
+        extensionAvailable: hasBrowserWalletExtension(),
+        accountAddress: null,
+        mode: 'local_principal_signer',
+      });
+    });
+  }
+}
+
+function updateWalletState(next: BrowserWalletConnection) {
+  walletState = next;
+  try {
+    if (typeof window !== 'undefined') {
+      if (next.connected && next.accountAddress) {
+        window.sessionStorage.setItem(WALLET_STORAGE_KEY, next.accountAddress);
+      } else {
+        window.sessionStorage.removeItem(WALLET_STORAGE_KEY);
+      }
+    }
+  } catch {
+    // Ignore storage restrictions.
+  }
+  for (const fn of listeners) {
+    fn();
+  }
+}
+
+export function subscribeWallet(listener: () => void): () => void {
+  ensureInitialized();
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export function getWalletSnapshot(): BrowserWalletConnection {
+  ensureInitialized();
+  return walletState;
+}
+
+export function useConcordiumWallet(): BrowserWalletConnection {
+  return useSyncExternalStore(subscribeWallet, getWalletSnapshot, () => walletState);
+}
+
 export function hasBrowserWalletExtension(): boolean {
   return (
     typeof window !== 'undefined' &&
@@ -38,73 +147,86 @@ export function hasBrowserWalletExtension(): boolean {
 
 export async function detectExistingWalletSession(): Promise<BrowserWalletConnection> {
   if (!hasBrowserWalletExtension() || !window.concordium) {
-    return {
+    const disconnected: BrowserWalletConnection = {
       connected: false,
       extensionAvailable: false,
       accountAddress: null,
       mode: 'local_principal_signer',
     };
+    updateWalletState(disconnected);
+    return disconnected;
   }
   try {
     const recent = await window.concordium.getMostRecentlySelectedAccount?.();
     if (typeof recent === 'string' && recent.trim().length > 0) {
-      return {
+      const next: BrowserWalletConnection = {
         connected: true,
         extensionAvailable: true,
         accountAddress: recent.trim(),
         mode: 'browser_extension',
       };
+      updateWalletState(next);
+      return next;
     }
   } catch {
     // Wallet locked or no site permission granted yet.
   }
-  return {
+  const idle: BrowserWalletConnection = {
     connected: false,
     extensionAvailable: true,
     accountAddress: null,
     mode: 'local_principal_signer',
   };
+  updateWalletState(idle);
+  return idle;
 }
 
 export async function connectBrowserWallet(): Promise<BrowserWalletConnection> {
+  ensureInitialized();
   if (!hasBrowserWalletExtension() || !window.concordium) {
-    return {
+    const missing: BrowserWalletConnection = {
       connected: false,
       extensionAvailable: false,
       accountAddress: null,
       mode: 'local_principal_signer',
     };
+    updateWalletState(missing);
+    return missing;
   }
 
   try {
     const address = await window.concordium.connect();
     if (typeof address === 'string' && address.trim().length > 0) {
-      return {
+      const connected: BrowserWalletConnection = {
         connected: true,
         extensionAvailable: true,
         accountAddress: address.trim(),
         mode: 'browser_extension',
       };
+      updateWalletState(connected);
+      return connected;
     }
   } catch {
     // User dismissed extension prompt.
   }
 
-  return {
+  const dismissed: BrowserWalletConnection = {
     connected: false,
     extensionAvailable: true,
     accountAddress: null,
     mode: 'local_principal_signer',
   };
+  updateWalletState(dismissed);
+  return dismissed;
 }
 
 /**
- * Submits a real on-chain RegisterData or UpdateContract transaction through
- * the connected Concordium Browser Wallet extension (`window.concordium.sendTransaction`).
+ * Submits a real on-chain RegisterData (type 21) or UpdateContract (type 2) transaction
+ * through the connected Concordium Browser Wallet extension (`window.concordium.sendTransaction`).
  */
-export async function submitBrowserWalletAnchorTx(params: {
+export async function submitBrowserWalletTransaction(params: {
   accountAddress: string;
-  dataHex: string;
+  request: BrowserWalletTxRequest;
 }): Promise<{ submitted: boolean; txHash?: string; error?: string }> {
   if (!hasBrowserWalletExtension() || !window.concordium?.sendTransaction) {
     return {
@@ -112,20 +234,23 @@ export async function submitBrowserWalletAnchorTx(params: {
       error: 'Concordium Browser Wallet extension is not installed in this browser.',
     };
   }
+
+  // AccountTransactionType.Update = 2, AccountTransactionType.RegisterData = 21 in @concordium/web-sdk
+  const numericFallback = params.request.type === 'Update' ? 2 : 21;
+
   try {
-    // AccountTransactionType.RegisterData = 21 in @concordium/web-sdk
     const txHash = await window.concordium.sendTransaction(
       params.accountAddress,
-      'RegisterData',
-      { data: params.dataHex },
+      params.request.type,
+      params.request.payload,
     );
     return { submitted: true, txHash };
   } catch (err) {
     try {
       const txHash = await window.concordium.sendTransaction(
         params.accountAddress,
-        21,
-        { data: params.dataHex },
+        numericFallback,
+        params.request.payload,
       );
       return { submitted: true, txHash };
     } catch (inner) {
@@ -140,4 +265,17 @@ export async function submitBrowserWalletAnchorTx(params: {
       };
     }
   }
+}
+
+export async function submitBrowserWalletAnchorTx(params: {
+  accountAddress: string;
+  dataHex: string;
+}): Promise<{ submitted: boolean; txHash?: string; error?: string }> {
+  return submitBrowserWalletTransaction({
+    accountAddress: params.accountAddress,
+    request: {
+      type: 'RegisterData',
+      payload: { data: params.dataHex },
+    },
+  });
 }

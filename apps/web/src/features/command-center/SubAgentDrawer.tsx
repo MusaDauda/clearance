@@ -209,7 +209,7 @@ export function SubAgentDrawer({
               </Alert>
             )}
 
-            <div className="rounded-lg border border-border bg-muted/25 p-3.5 space-y-2">
+            <div className="rounded-[2px] border border-border bg-muted/25 p-3.5 space-y-2">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-medium text-foreground">24h Daily Spend Utilization</span>
                 <span className="font-mono-tabular text-[11px] text-muted-foreground">
@@ -236,7 +236,7 @@ export function SubAgentDrawer({
               </Meter>
             </div>
 
-            <dl className="space-y-2.5 rounded-lg border border-border/80 bg-card p-3.5 text-xs">
+            <dl className="space-y-2.5 rounded-[2px] border border-border/80 bg-card p-3.5 text-xs">
               <div className="flex items-center justify-between gap-3">
                 <dt className="text-muted-foreground">CIS-8004 Badge</dt>
                 <dd className="font-mono-tabular font-medium text-foreground">
@@ -299,7 +299,7 @@ export function SubAgentDrawer({
               </div>
             </dl>
 
-            <div className="flex items-center justify-between gap-3 rounded-lg border border-border/80 bg-muted/20 p-3.5">
+            <div className="flex items-center justify-between gap-3 rounded-[2px] border border-border/80 bg-muted/20 p-3.5">
               <div className="space-y-0.5">
                 <div className="text-xs font-semibold text-foreground">
                   {isPaused ? 'Sub-Agent Frozen' : 'Autonomous Execution'}
@@ -335,7 +335,7 @@ export function SubAgentDrawer({
               </Button>
             </div>
 
-            <div className="space-y-3 rounded-lg border border-border/80 bg-card p-3.5">
+            <div className="space-y-3 rounded-[2px] border border-border/80 bg-card p-3.5">
               <div>
                 <h3 className="text-xs font-semibold text-foreground">Spending Limit Policy</h3>
                 <p className="text-[11px] text-muted-foreground">
@@ -383,7 +383,7 @@ export function SubAgentDrawer({
               )}
             </div>
 
-            <div className="flex items-center justify-between gap-3 rounded-lg border border-destructive/35 bg-destructive/8 p-3.5">
+            <div className="flex items-center justify-between gap-3 rounded-[2px] border border-destructive/35 bg-destructive/8 p-3.5">
               <div className="space-y-0.5">
                 <div className="text-xs font-semibold text-critical-fg">
                   Permanent Revocation

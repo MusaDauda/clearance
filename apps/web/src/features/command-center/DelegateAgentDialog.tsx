@@ -473,7 +473,7 @@ export function DelegateAgentDialog({
               )}
             </Field>
 
-            <div className="rounded-lg border border-border bg-muted/25 p-3.5 space-y-2">
+            <div className="rounded-[2px] border border-border bg-muted/25 p-3.5 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
                   <KeyRound className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
@@ -539,7 +539,7 @@ export function DelegateAgentDialog({
 
             <div
               aria-label="Concordium registration sequence"
-              className="rounded-lg border border-border/80 bg-muted/20 p-3 space-y-2"
+              className="rounded-[2px] border border-border/80 bg-muted/20 p-3 space-y-2"
             >
               <div className="flex items-center justify-between gap-2 text-[11px]">
                 <span className="font-medium text-foreground">

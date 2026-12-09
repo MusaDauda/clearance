@@ -14,7 +14,8 @@ import { api, type PreparedChainTx, type TelemetryResponse } from '@/lib/api';
 import {
   connectBrowserWallet,
   hasBrowserWalletExtension,
-  submitBrowserWalletAnchorTx,
+  submitBrowserWalletTransaction,
+  useConcordiumWallet,
 } from '@/lib/wallet';
 import { shortHash } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
@@ -51,12 +52,16 @@ export function DevelopersView({
     queryFn: () => api.developerWebhooks(principalAccount || undefined),
   });
 
+  const wallet = useConcordiumWallet();
+
   // Real Concordium Protocol 10 Transaction Builder & Broadcaster state
   const [senderAddr, setSenderAddr] = useState(principalAccount || '');
   const [txKind, setTxKind] = useState<'register_data' | 'update_contract'>('register_data');
   const [anchorTag, setAnchorTag] = useState('ARTICLE12_SETTLEMENT_PROOF');
   const [contractIdx, setContractIdx] = useState('12852');
   const [receiveName, setReceiveName] = useState('clearance_escrow.lock_escrow');
+  const [parameterHex, setParameterHex] = useState('');
+  const [amountMicroCcd, setAmountMicroCcd] = useState('0');
   const [signerKeyHex, setSignerKeyHex] = useState('');
   const [txBusy, setTxBusy] = useState(false);
   const [preparedTx, setPreparedTx] = useState<PreparedChainTx | null>(null);
@@ -76,11 +81,13 @@ export function DevelopersView({
 
   async function handlePrepareRealTx(e: React.FormEvent) {
     e.preventDefault();
-    const targetSender = (senderAddr || principalAccount).trim();
+    const targetSender = (senderAddr || wallet.accountAddress || principalAccount).trim();
     if (!targetSender) return;
     setTxBusy(true);
     setBroadcastResult(null);
     try {
+      const parsedContractIdx = Number(contractIdx.trim());
+      const parsedAmountMicro = Number(amountMicroCcd.trim() || '0');
       const res = await api.chainPrepareTx({
         senderAddress: targetSender,
         useServerSponsor: true,
@@ -93,10 +100,11 @@ export function DevelopersView({
         },
         ...(txKind === 'update_contract'
           ? {
-              contractIndex: Number(contractIdx),
+              contractIndex: parsedContractIdx,
               contractSubindex: 0,
-              receiveName,
-              parameterHex: '',
+              receiveName: receiveName.trim(),
+              parameterHex: parameterHex.trim(),
+              amountMicroCcd: parsedAmountMicro,
               maxEnergy: 25_000,
             }
           : {}),
@@ -107,7 +115,7 @@ export function DevelopersView({
         setBroadcastResult({
           ok: false,
           headline: 'Transaction preparation error',
-          detail: res.data.message ?? 'Ensure sender address is valid Concordium Base58Check.',
+          detail: res.data.message ?? 'Ensure sender address and contract parameters are valid.',
         });
       }
     } finally {
@@ -119,7 +127,8 @@ export function DevelopersView({
     if (!preparedTx) return;
     setTxBusy(true);
     try {
-      const conn = await connectBrowserWallet();
+      const conn =
+        wallet.connected && wallet.accountAddress ? wallet : await connectBrowserWallet();
       if (!conn.connected || !conn.accountAddress) {
         setBroadcastResult({
           ok: false,
@@ -130,20 +139,29 @@ export function DevelopersView({
         });
         return;
       }
-      const sent = await submitBrowserWalletAnchorTx({
+      const sent = await submitBrowserWalletTransaction({
         accountAddress: conn.accountAddress,
-        dataHex: preparedTx.dataHex,
+        request: preparedTx.browserWalletRequest,
       });
       if (sent.submitted && sent.txHash) {
+        const actionDesc =
+          preparedTx.browserWalletRequest.type === 'Update'
+            ? `Invoked ${receiveName.trim()} on <${contractIdx.trim()}, 0>`
+            : `Broadcast ${anchorTag}`;
         const rec = await api.chainRecordWalletTx({
           principalAccount,
           walletAddress: conn.accountAddress,
           txHash: sent.txHash,
-          actionLabel: `Broadcast ${anchorTag}`,
+          txType: preparedTx.browserWalletRequest.type,
+          contractAddress:
+            preparedTx.browserWalletRequest.type === 'Update'
+              ? `contract:${contractIdx.trim()},0`
+              : undefined,
+          actionLabel: actionDesc,
         });
         setBroadcastResult({
           ok: true,
-          headline: `Broadcast Live Transaction ${shortHash(sent.txHash, 12, 8)}`,
+          headline: `Broadcast Live ${preparedTx.browserWalletRequest.type} Transaction ${shortHash(sent.txHash, 12, 8)}`,
           detail: 'Submitted via Concordium Browser Wallet and logged in Article 12 dossier.',
           ccdscanUrl: rec.data.ccdscanUrl,
         });
@@ -259,7 +277,7 @@ export function DevelopersView({
                 <FieldLabel htmlFor="chain-sender">Sender Concordium Account (Base58)</FieldLabel>
                 <Input
                   id="chain-sender"
-                  value={senderAddr || principalAccount}
+                  value={senderAddr || wallet.accountAddress || principalAccount}
                   onChange={(e) => setSenderAddr(e.target.value)}
                   className="font-mono-tabular text-xs"
                 />
@@ -298,29 +316,58 @@ export function DevelopersView({
                 </Field>
               </div>
             ) : (
-              <div className="md:col-span-4">
-                <Field>
-                  <FieldLabel htmlFor="chain-entrypoint">Contract Index & Entrypoint</FieldLabel>
-                  <div className="flex gap-2">
+              <>
+                <div className="md:col-span-4">
+                  <Field>
+                    <FieldLabel htmlFor="chain-entrypoint">Contract Index & Entrypoint</FieldLabel>
+                    <div className="flex gap-2">
+                      <Input
+                        id="chain-contract"
+                        aria-label="Contract index"
+                        value={contractIdx}
+                        onChange={(e) => setContractIdx(e.target.value)}
+                        className="w-20 font-mono-tabular text-xs"
+                      />
+                      <Input
+                        id="chain-entrypoint"
+                        value={receiveName}
+                        onChange={(e) => setReceiveName(e.target.value)}
+                        className="font-mono-tabular text-xs"
+                      />
+                    </div>
+                  </Field>
+                </div>
+                <div className="md:col-span-8">
+                  <Field>
+                    <FieldLabel htmlFor="chain-param-hex">Serialized Parameter Hex (Optional)</FieldLabel>
                     <Input
-                      id="chain-contract"
-                      aria-label="Contract index"
-                      value={contractIdx}
-                      onChange={(e) => setContractIdx(e.target.value)}
-                      className="w-20 font-mono-tabular text-xs"
-                    />
-                    <Input
-                      id="chain-entrypoint"
-                      value={receiveName}
-                      onChange={(e) => setReceiveName(e.target.value)}
+                      id="chain-param-hex"
+                      value={parameterHex}
+                      onChange={(e) => setParameterHex(e.target.value)}
+                      placeholder="Even-length serialized contract parameter hex (e.g. 01000000)..."
                       className="font-mono-tabular text-xs"
                     />
-                    <Button type="submit" loading={txBusy}>
-                      Prepare
-                    </Button>
-                  </div>
-                </Field>
-              </div>
+                  </Field>
+                </div>
+                <div className="md:col-span-4">
+                  <Field>
+                    <FieldLabel htmlFor="chain-amount-micro">Amount (microCCD)</FieldLabel>
+                    <div className="flex gap-2">
+                      <Input
+                        id="chain-amount-micro"
+                        type="number"
+                        min="0"
+                        value={amountMicroCcd}
+                        onChange={(e) => setAmountMicroCcd(e.target.value)}
+                        className="font-mono-tabular text-xs"
+                      />
+                      <Button type="submit" loading={txBusy}>
+                        Prepare
+                      </Button>
+                    </div>
+                  </Field>
+                </div>
+              </>
             )}
           </form>
 

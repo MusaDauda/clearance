@@ -15,7 +15,7 @@ import {
   connectBrowserWallet,
   hasBrowserWalletExtension,
   submitBrowserWalletAnchorTx,
-  type BrowserWalletConnection,
+  useConcordiumWallet,
 } from '@/lib/wallet';
 import { cn, formatEurMinor, shortHash } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
@@ -116,15 +116,8 @@ export function OnboardingView({
 
   const [busy, setBusy] = useState(false);
   const [walletBusy, setWalletBusy] = useState(false);
-  const [extensionDetected, setExtensionDetected] = useState<boolean>(() =>
-    hasBrowserWalletExtension(),
-  );
-  const [walletConnection, setWalletConnection] = useState<BrowserWalletConnection>(() => ({
-    connected: false,
-    extensionAvailable: hasBrowserWalletExtension(),
-    accountAddress: null,
-    mode: hasBrowserWalletExtension() ? 'browser_extension' : 'local_principal_signer',
-  }));
+  const walletConnection = useConcordiumWallet();
+  const extensionDetected = walletConnection.extensionAvailable || hasBrowserWalletExtension();
   const [issuedLeiVc, setIssuedLeiVc] = useState<{
     credentialId: string;
     corporateLei: string;
@@ -137,10 +130,6 @@ export function OnboardingView({
     title: string;
     detail: string;
   } | null>(null);
-
-  useEffect(() => {
-    setExtensionDetected(hasBrowserWalletExtension());
-  }, []);
 
   useEffect(() => {
     if (!principal) return;
@@ -156,10 +145,7 @@ export function OnboardingView({
   async function handleConnectWallet() {
     setWalletBusy(true);
     try {
-      const present = hasBrowserWalletExtension();
-      setExtensionDetected(present);
       const result = await connectBrowserWallet();
-      setWalletConnection(result);
       if (result.connected && result.accountAddress) {
         setNotice({
           variant: 'success',
@@ -389,7 +375,7 @@ export function OnboardingView({
                 aria-current={active ? 'step' : undefined}
                 onClick={() => setStep(item.id)}
                 className={cn(
-                  'group relative flex min-h-14 cursor-pointer flex-col justify-between gap-2 rounded-lg border px-3.5 py-2.5 text-left',
+                  'group relative flex min-h-14 cursor-pointer flex-col justify-between gap-2 rounded-[2px] border px-3.5 py-2.5 text-left',
                   'transition-[background-color,border-color,color] duration-150',
                   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                   active
@@ -479,7 +465,7 @@ export function OnboardingView({
                 </div>
               </CardHeader>
               <CardPanel className="space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/80 bg-muted/20 px-3.5 py-3">
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-[2px] border border-border/80 bg-muted/20 px-3.5 py-3">
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
@@ -504,7 +490,7 @@ export function OnboardingView({
                     <p className="text-[11px] text-muted-foreground">
                       {walletConnection.connected && walletConnection.accountAddress
                         ? `Connected extension account ${shortHash(walletConnection.accountAddress, 10, 6)}.`
-                        : 'Concordium Browser Wallet optional — Protocol 10 sponsor signs demo transactions automatically.'}
+                        : 'Concordium Browser Wallet optional: Protocol 10 sponsor signs demo transactions automatically.'}
                     </p>
                   </div>
                   <Button
@@ -519,7 +505,7 @@ export function OnboardingView({
                 </div>
 
                 <div className="grid gap-3 sm:grid-cols-3">
-                  <div className="rounded-lg border border-border bg-muted/25 p-3.5">
+                  <div className="rounded-[2px] border border-border bg-muted/25 p-3.5">
                     <div className="text-[11px] text-muted-foreground">Principal Account</div>
                     <div
                       className="mt-1.5 font-mono-tabular text-xs font-semibold text-foreground"
@@ -528,7 +514,7 @@ export function OnboardingView({
                       {principal ? shortHash(principal.principalAccount, 10, 6) : 'Loading…'}
                     </div>
                   </div>
-                  <div className="rounded-lg border border-border bg-muted/25 p-3.5">
+                  <div className="rounded-[2px] border border-border bg-muted/25 p-3.5">
                     <div className="text-[11px] text-muted-foreground">Treasury Balance</div>
                     <div
                       data-slot="monetary-amount"
@@ -537,7 +523,7 @@ export function OnboardingView({
                       {principal ? formatEurMinor(principal.teurqBalanceMinor) : '€10,000.00 tEURQ'}
                     </div>
                   </div>
-                  <div className="rounded-lg border border-border bg-muted/25 p-3.5">
+                  <div className="rounded-[2px] border border-border bg-muted/25 p-3.5">
                     <div className="text-[11px] text-muted-foreground">CIS-2 Token Contract</div>
                     <div className="mt-1.5 font-mono-tabular text-xs font-semibold text-foreground">
                       {formatContractRef(telemetry?.contracts.cis2Teurq, '12811,0')}
@@ -545,7 +531,7 @@ export function OnboardingView({
                   </div>
                 </div>
 
-                <div className="rounded-lg border border-border/80 bg-muted/20 p-4 space-y-2.5">
+                <div className="rounded-[2px] border border-border/80 bg-muted/20 p-4 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                     <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
                       <Fuel className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
@@ -930,7 +916,7 @@ export function OnboardingView({
               </dl>
 
               {issuedLeiVc && (
-                <div className="space-y-1.5 rounded-lg border border-border/80 bg-muted/25 p-3 text-[11px]">
+                <div className="space-y-1.5 rounded-[2px] border border-border/80 bg-muted/25 p-3 text-[11px]">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-semibold text-foreground">
                       W3C CorporateLeiCredential
@@ -962,7 +948,7 @@ export function OnboardingView({
                 </div>
               )}
 
-              <div className="space-y-2 rounded-lg border border-border/80 bg-muted/25 p-3">
+              <div className="space-y-2 rounded-[2px] border border-border/80 bg-muted/25 p-3">
                 <div className="flex items-center justify-between gap-2 text-[11px]">
                   <span className="font-medium text-foreground">Auto-Cap vs Daily Ceiling</span>
                   <span className="font-mono-tabular text-muted-foreground">
@@ -1003,7 +989,7 @@ export function OnboardingView({
                     raw_pii_stored = FALSE
                   </span>
                 </div>
-                <div className="space-y-1 rounded-lg border border-border bg-background px-3 py-2.5 font-mono-tabular text-[11px] text-foreground">
+                <div className="space-y-1 rounded-[2px] border border-border bg-background px-3 py-2.5 font-mono-tabular text-[11px] text-foreground">
                   <div>dob &lt;= 20081123</div>
                   <div className="break-all">
                     countryOfResidence in &#123;{sortedCountries.join(', ')}&#125;
@@ -1011,7 +997,7 @@ export function OnboardingView({
                 </div>
               </div>
 
-              <div className="rounded-lg border border-success-foreground/25 bg-success/55 p-3 text-[11px] text-success-foreground">
+              <div className="rounded-[2px] border border-success-foreground/25 bg-success/55 p-3 text-[11px] text-success-foreground">
                 <div className="flex items-center gap-1.5 font-semibold">
                   <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   UK Online Safety Act Compliance Shield

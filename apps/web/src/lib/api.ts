@@ -748,6 +748,8 @@ export const api = {
     walletAddress: string;
     txHash: string;
     actionLabel: string;
+    txType?: 'RegisterData' | 'Update';
+    contractAddress?: string;
   }) => postJson<{ ccdscanUrl?: string; message?: string }>('/api/v1/chain/record-wallet-tx', body),
 };
 

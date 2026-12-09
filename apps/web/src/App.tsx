@@ -167,7 +167,14 @@ function ClearanceApplication() {
     source.onmessage = () => {
       void queryClient.invalidateQueries();
     };
-    return () => source.close();
+    const closeStream = () => source.close();
+    window.addEventListener('pagehide', closeStream);
+    window.addEventListener('beforeunload', closeStream);
+    return () => {
+      window.removeEventListener('pagehide', closeStream);
+      window.removeEventListener('beforeunload', closeStream);
+      source.close();
+    };
   }, [queryClient, inConsole]);
 
   const scopeKey = activePrincipal || 'default';

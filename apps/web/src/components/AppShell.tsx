@@ -18,6 +18,7 @@ import {
   Wand2,
 } from 'lucide-react';
 import type { ConsoleRoutePath, OperationalState, RoutePath, TelemetryResponse } from '@/lib/api';
+import { useConcordiumWallet } from '@/lib/wallet';
 import { cn, formatEurMinor, shortHash } from '@/lib/utils';
 import { BrandMark } from '@/components/BrandMark';
 import { Badge } from '@/components/ui/badge';
@@ -123,6 +124,7 @@ export function AppShell({
   onOpenPalette: () => void;
   children: React.ReactNode;
 }) {
+  const wallet = useConcordiumWallet();
   const principalItems: SelectOption<string>[] =
     telemetry?.principals.map((p) => ({
       value: p.principalAccount,
@@ -328,6 +330,16 @@ export function AppShell({
                   </div>
                 </PreviewCardPopup>
               </PreviewCard>
+            )}
+            {wallet.connected && wallet.accountAddress && (
+              <Badge
+                variant="outline"
+                data-slot="connected-wallet-pill"
+                className="hidden items-center gap-1.5 font-mono-tabular md:inline-flex"
+              >
+                <Wallet className="h-3 w-3 text-success-foreground" aria-hidden="true" />
+                {shortHash(wallet.accountAddress, 6, 4)}
+              </Badge>
             )}
           </div>
 

@@ -261,7 +261,7 @@ export function ComplianceStudioView({
       } else {
         setVerifyNotice({
           variant: 'error',
-          title: 'Tampering detected — signature mismatch',
+          title: 'Tampering detected: signature mismatch',
           detail:
             res.data.reason ??
             `Recomputed digest ${shortHash(res.data.recomputedSha256Hex, 16, 12)} failed verification.`,
@@ -313,7 +313,7 @@ export function ComplianceStudioView({
           </CardHeader>
 
           <CardPanel className="grid flex-1 gap-3 sm:grid-cols-2">
-            <div className="rounded-lg border border-border/80 bg-muted/25 px-3.5 py-2.5">
+            <div className="rounded-[2px] border border-border/80 bg-muted/25 px-3.5 py-2.5">
               <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
                 Signed Format
               </div>
@@ -325,7 +325,7 @@ export function ComplianceStudioView({
               </div>
             </div>
 
-            <div className="rounded-lg border border-border/80 bg-muted/25 px-3.5 py-2.5">
+            <div className="rounded-[2px] border border-border/80 bg-muted/25 px-3.5 py-2.5">
               <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
                 Timeline Records
               </div>
@@ -337,7 +337,7 @@ export function ComplianceStudioView({
               </div>
             </div>
 
-            <div className="rounded-lg border border-border/80 bg-muted/25 px-3.5 py-2.5">
+            <div className="rounded-[2px] border border-border/80 bg-muted/25 px-3.5 py-2.5">
               <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
                 PII Invariant
               </div>
@@ -349,7 +349,7 @@ export function ComplianceStudioView({
               </div>
             </div>
 
-            <div className="rounded-lg border border-border/80 bg-muted/25 px-3.5 py-2.5">
+            <div className="rounded-[2px] border border-border/80 bg-muted/25 px-3.5 py-2.5">
               <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
                 Outbox Delivered
               </div>
@@ -455,7 +455,7 @@ export function ComplianceStudioView({
                   </DialogDescription>
                 </DialogHeader>
                 <DialogPanel className="space-y-3 text-xs">
-                  <div className="space-y-2.5 rounded-lg border border-border bg-muted/30 p-3.5">
+                  <div className="space-y-2.5 rounded-[2px] border border-border bg-muted/30 p-3.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-medium text-foreground">Quorum Threshold</span>
                       <Badge variant="info" className="font-mono-tabular">
@@ -734,7 +734,7 @@ export function ComplianceStudioView({
               <DrawerPanel className="space-y-4 text-xs">
                 <section
                   aria-labelledby="forensic-timestamps-heading"
-                  className="space-y-2 rounded-lg border border-border bg-muted/25 p-3.5"
+                  className="space-y-2 rounded-[2px] border border-border bg-muted/25 p-3.5"
                 >
                   <h3
                     id="forensic-timestamps-heading"
@@ -767,7 +767,7 @@ export function ComplianceStudioView({
 
                 <section
                   aria-labelledby="forensic-who-heading"
-                  className="space-y-2 rounded-lg border border-border bg-muted/25 p-3.5"
+                  className="space-y-2 rounded-[2px] border border-border bg-muted/25 p-3.5"
                 >
                   <h3
                     id="forensic-who-heading"
@@ -800,7 +800,7 @@ export function ComplianceStudioView({
 
                 <section
                   aria-labelledby="forensic-what-heading"
-                  className="space-y-2.5 rounded-lg border border-border bg-muted/25 p-3.5"
+                  className="space-y-2.5 rounded-[2px] border border-border bg-muted/25 p-3.5"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <h3
@@ -840,14 +840,14 @@ export function ComplianceStudioView({
                     <span className="text-xs text-foreground">{selectedEvent.summary}</span>
                   </div>
 
-                  <pre className="max-h-56 overflow-auto rounded-lg border border-border bg-background/80 p-3 font-mono-tabular text-[11px] leading-relaxed text-foreground">
+                  <pre className="max-h-56 overflow-auto rounded-[2px] border border-border bg-background/80 p-3 font-mono-tabular text-[11px] leading-relaxed text-foreground">
                     {selectedPayloadJson}
                   </pre>
                 </section>
 
                 <section
                   aria-labelledby="forensic-where-heading"
-                  className="space-y-2 rounded-lg border border-border bg-muted/25 p-3.5"
+                  className="space-y-2 rounded-[2px] border border-border bg-muted/25 p-3.5"
                 >
                   <h3
                     id="forensic-where-heading"

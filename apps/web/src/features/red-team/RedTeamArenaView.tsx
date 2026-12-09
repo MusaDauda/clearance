@@ -481,7 +481,7 @@ export function RedTeamArenaView({
             </CardHeader>
 
             <CardPanel className="flex-1 space-y-3 text-xs">
-              <div className="space-y-1.5 rounded-lg border border-border bg-muted/40 p-3.5">
+              <div className="space-y-1.5 rounded-[2px] border border-border bg-muted/40 p-3.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
                     Simulated Payload
@@ -495,7 +495,7 @@ export function RedTeamArenaView({
                 </code>
               </div>
 
-              <div className="space-y-1.5 rounded-lg border border-border bg-muted/25 p-3.5">
+              <div className="space-y-1.5 rounded-[2px] border border-border bg-muted/25 p-3.5">
                 <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
                   <ShieldCheck className="h-3.5 w-3.5 text-success-foreground" aria-hidden="true" />
                   Protocol Enforcement
@@ -503,7 +503,7 @@ export function RedTeamArenaView({
                 <p className="leading-relaxed text-muted-foreground">{current.defenseMechanism}</p>
               </div>
 
-              <div className="flex items-center justify-between gap-2 rounded-lg border border-border/80 bg-background/60 px-3.5 py-2.5 text-[11px]">
+              <div className="flex items-center justify-between gap-2 rounded-[2px] border border-border/80 bg-background/60 px-3.5 py-2.5 text-[11px]">
                 <span className="text-muted-foreground">Expected Reject Code</span>
                 <span className="truncate font-mono-tabular font-medium text-foreground">
                   {current.expectedCode}
@@ -552,7 +552,7 @@ export function RedTeamArenaView({
 
                 {currentResult && (
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="inline-flex h-8 items-center gap-2 rounded-lg border border-border bg-muted/40 px-2.5 font-mono-tabular text-[11px] text-foreground">
+                    <span className="inline-flex h-8 items-center gap-2 rounded-[2px] border border-border bg-muted/40 px-2.5 font-mono-tabular text-[11px] text-foreground">
                       <span>HTTP {currentResult.httpStatus}</span>
                       <span className="text-muted-foreground" aria-hidden="true">
                         ·
@@ -601,7 +601,7 @@ export function RedTeamArenaView({
                     </AlertDescription>
                   </Alert>
 
-                  <div className="flex flex-1 flex-col overflow-hidden rounded-lg border border-border bg-muted/45">
+                  <div className="flex flex-1 flex-col overflow-hidden rounded-[2px] border border-border bg-muted/45">
                     <div className="flex items-center justify-between border-b border-border/80 bg-muted/65 px-3.5 py-2 font-mono-tabular text-[10px] text-muted-foreground">
                       <span>trace://{current.id}</span>
                       <span>
@@ -644,7 +644,7 @@ export function RedTeamArenaView({
                   </div>
                 </>
               ) : (
-                <div className="flex flex-1 flex-col overflow-hidden rounded-lg border border-dashed border-border bg-muted/20">
+                <div className="flex flex-1 flex-col overflow-hidden rounded-[2px] border border-dashed border-border bg-muted/20">
                   <div className="flex items-center justify-between border-b border-border/60 bg-muted/35 px-3.5 py-2 font-mono-tabular text-[10px] text-muted-foreground">
                     <span>trace://{current.id}</span>
                     <span>Standby</span>

@@ -425,7 +425,7 @@ export function ReputationView({
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <div className="relative space-y-2 rounded-lg border border-border/80 bg-card px-3.5 py-3">
+              <div className="relative space-y-2 rounded-[2px] border border-border/80 bg-card px-3.5 py-3">
                 <div className="flex items-center justify-between text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
                   <span>1. Raw Volume</span>
                   <span className="font-mono-tabular">100%</span>
@@ -447,7 +447,7 @@ export function ReputationView({
                 />
               </div>
 
-              <div className="relative space-y-2 rounded-lg border border-border/80 bg-card px-3.5 py-3">
+              <div className="relative space-y-2 rounded-[2px] border border-border/80 bg-card px-3.5 py-3">
                 <div className="flex items-center justify-between text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
                   <span>2. Tier 1 Filter</span>
                   <span className="font-mono-tabular">99.95% cut</span>
@@ -469,7 +469,7 @@ export function ReputationView({
                 />
               </div>
 
-              <div className="relative space-y-2 rounded-lg border border-border/80 bg-card px-3.5 py-3">
+              <div className="relative space-y-2 rounded-[2px] border border-border/80 bg-card px-3.5 py-3">
                 <div className="flex items-center justify-between text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
                   <span>3. Tier 2 Shield</span>
                   <span className="font-mono-tabular">96.15% cut</span>
@@ -491,7 +491,7 @@ export function ReputationView({
                 />
               </div>
 
-              <div className="space-y-2 rounded-lg border border-success-foreground/25 bg-success/60 px-3.5 py-3">
+              <div className="space-y-2 rounded-[2px] border border-success-foreground/25 bg-success/60 px-3.5 py-3">
                 <div className="flex items-center justify-between text-[10px] font-medium uppercase tracking-wider text-success-foreground">
                   <span>4. Final Tally</span>
                   <span className="font-mono-tabular">0.00% drift</span>
@@ -805,7 +805,7 @@ export function ReputationView({
                     <AlertDescription>{escrowsLoadError}</AlertDescription>
                   </Alert>
                 ) : orderSelectItems.length === 0 ? (
-                  <div className="rounded-lg border border-dashed border-border bg-muted/30 px-3.5 py-3 text-xs text-muted-foreground">
+                  <div className="rounded-[2px] border border-dashed border-border bg-muted/30 px-3.5 py-3 text-xs text-muted-foreground">
                     No finalized escrow orders (Released, Refunded, or DirectSettled) found for this principal. Settle an order in the Escrow Vault first.
                   </div>
                 ) : (
@@ -853,7 +853,7 @@ export function ReputationView({
                         aria-label={`${star} ${star === 1 ? 'star' : 'stars'} (${(star * 2000).toLocaleString()} bps)`}
                         onClick={() => setRatingStars(star)}
                         className={cn(
-                          'inline-flex h-9 flex-1 cursor-pointer items-center justify-center gap-1 rounded-lg border text-xs font-medium transition-[background-color,border-color,color] duration-150',
+                          'inline-flex h-9 flex-1 cursor-pointer items-center justify-center gap-1 rounded-[2px] border text-xs font-medium transition-[background-color,border-color,color] duration-150',
                           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                           selected
                             ? 'border-ring bg-accent text-foreground'
@@ -970,7 +970,7 @@ export function ReputationView({
               </DrawerHeader>
 
               <DrawerPanel className="space-y-5">
-                <div className="grid grid-cols-2 divide-y divide-border/70 rounded-lg border border-border bg-muted/20 sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+                <div className="grid grid-cols-2 divide-y divide-border/70 rounded-[2px] border border-border bg-muted/20 sm:grid-cols-4 sm:divide-x sm:divide-y-0">
                   <div className="px-3 py-2.5 sm:border-r-0">
                     <div className="text-[10px] uppercase tracking-wider text-muted-foreground">
                       Rating
@@ -1050,7 +1050,7 @@ export function ReputationView({
                       description="Submit a review linked to a settled escrow receipt to record the first nullifier-attested rating for this merchant."
                     />
                   ) : (
-                    <ul className="divide-y divide-border/70 rounded-lg border border-border">
+                    <ul className="divide-y divide-border/70 rounded-[2px] border border-border">
                       {selectedSeller.reviews.map((review) => {
                         const reviewStars = formatRatingFromBps(review.ratingBps);
                         const filledCount = Math.round(review.ratingBps / 2000);

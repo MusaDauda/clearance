@@ -237,6 +237,8 @@ function SystemStatusPage() {
 function DeveloperDocsPage({ onNavigate }: { onNavigate: (next: RoutePath) => void }) {
   const [section, setSection] = useState<'quickstart' | 'cis8' | 'x402' | 'validator'>('quickstart');
   const [domainInput, setDomainInput] = useState('bloomberg-feed.io');
+  const [showCustomManifest, setShowCustomManifest] = useState(false);
+  const [customManifestJson, setCustomManifestJson] = useState('');
   const [validating, setValidating] = useState(false);
   const [validation, setValidation] = useState<ManifestValidationResult | null>(null);
 
@@ -246,7 +248,13 @@ function DeveloperDocsPage({ onNavigate }: { onNavigate: (next: RoutePath) => vo
     setDomainInput(host);
     setValidating(true);
     try {
-      const res = await api.validateManifest({ domain: host });
+      const res = await api.validateManifest({
+        domain: host,
+        manifestJson:
+          targetDomain === undefined && showCustomManifest && customManifestJson.trim()
+            ? customManifestJson.trim()
+            : undefined,
+      });
       setValidation(res.data);
     } finally {
       setValidating(false);
@@ -404,10 +412,31 @@ Content-Type: application/json
                   placeholder="Enter merchant hostname..."
                   className="font-mono-tabular"
                 />
+                <Button
+                  variant="outline"
+                  onClick={() => setShowCustomManifest((open) => !open)}
+                >
+                  {showCustomManifest ? 'Hide JSON' : 'Paste JSON'}
+                </Button>
                 <Button loading={validating} onClick={() => void runValidation()}>
                   Validate Origin
                 </Button>
               </div>
+              {showCustomManifest && (
+                <Field>
+                  <FieldLabel htmlFor="custom-manifest-json">
+                    Custom concordium-domain.json Payload (Optional)
+                  </FieldLabel>
+                  <textarea
+                    id="custom-manifest-json"
+                    rows={5}
+                    value={customManifestJson}
+                    onChange={(e) => setCustomManifestJson(e.target.value)}
+                    placeholder='{"schemaVersion":1,"domain":"example.eu","badgeId":"12802:0:104","expiresAt":"2027-06-01T00:00:00.000Z","publicKeyHex":"...","signatureHex":"..."}'
+                    className="w-full rounded-[2px] border border-input bg-background px-3 py-2 font-mono-tabular text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  />
+                </Field>
+              )}
 
               {validation && (
                 <div className="space-y-3 rounded-[2px] border border-border bg-secondary/50 p-4 text-xs">

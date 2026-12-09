@@ -474,7 +474,7 @@ export function EscrowVaultView({
           if (!commitRes.ok) {
             const errNotice: NoticeState = {
               variant: 'error',
-              title: `Commit rejected for Order #${orderId} — ${commitRes.data.code ?? 'COMMIT_FAILED'}`,
+              title: `Commit rejected for Order #${orderId}: ${commitRes.data.code ?? 'COMMIT_FAILED'}`,
               detail: commitRes.data.message ?? 'Unable to record SHA-256 commitment on-chain.',
             };
             setNotice(errNotice);
@@ -497,7 +497,7 @@ export function EscrowVaultView({
       } else {
         const failNotice: NoticeState = {
           variant: 'error',
-          title: `Reverted Order #${orderId} — ${res.data.code ?? 'ESCROW_PREIMAGE_MISMATCH'}`,
+          title: `Reverted Order #${orderId}: ${res.data.code ?? 'ESCROW_PREIMAGE_MISMATCH'}`,
           detail:
             res.data.message ??
             'Payload failed length, required marker, or SHA-256 verification. Funds remain locked.',
@@ -555,7 +555,7 @@ export function EscrowVaultView({
           variant: count > 0 ? 'success' : 'info',
           title:
             count > 0
-              ? `Reclaimed ${count} expired order(s) — ${formatEurMinor(res.data.refundedMinor)} returned to treasury`
+              ? `Reclaimed ${count} expired order(s): ${formatEurMinor(res.data.refundedMinor)} returned to treasury`
               : 'No expired escrow locks ready for reclamation',
           detail:
             count > 0

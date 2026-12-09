@@ -414,7 +414,7 @@ export function CommandCenterView({
       } else {
         setFeedback({
           variant: 'error',
-          title: code ? `Blocked — ${code} (HTTP ${res.status})` : `Blocked (HTTP ${res.status})`,
+          title: code ? `Blocked: ${code} (HTTP ${res.status})` : `Blocked (HTTP ${res.status})`,
           detail: message ?? 'Request rejected fail-closed with €0.00 tEURQ moved.',
         });
       }

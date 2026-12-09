@@ -18,9 +18,8 @@ import {
 } from '@/lib/api';
 import {
   connectBrowserWallet,
-  hasBrowserWalletExtension,
-  submitBrowserWalletAnchorTx,
-  type BrowserWalletConnection,
+  submitBrowserWalletTransaction,
+  useConcordiumWallet,
 } from '@/lib/wallet';
 import { formatEurMinor, shortHash } from '@/lib/utils';
 import { MonoSplineChart } from '@/components/BrandMark';
@@ -50,12 +49,7 @@ export function OverviewView({
     queryFn: () => api.chainConsensus(),
   });
 
-  const [wallet, setWallet] = useState<BrowserWalletConnection>({
-    connected: false,
-    extensionAvailable: hasBrowserWalletExtension(),
-    accountAddress: null,
-    mode: 'local_principal_signer',
-  });
+  const wallet = useConcordiumWallet();
   const [anchorBusy, setAnchorBusy] = useState(false);
   const [anchorStatus, setAnchorStatus] = useState<{
     variant: 'success' | 'info' | 'error';
@@ -72,7 +66,6 @@ export function OverviewView({
 
   async function handleConnectWallet() {
     const res = await connectBrowserWallet();
-    setWallet(res);
     if (res.connected && res.accountAddress) {
       setAnchorStatus({
         variant: 'success',
@@ -115,15 +108,16 @@ export function OverviewView({
 
       const prepared = prep.data.prepared;
       if (wallet.connected && wallet.accountAddress) {
-        const sent = await submitBrowserWalletAnchorTx({
+        const sent = await submitBrowserWalletTransaction({
           accountAddress: wallet.accountAddress,
-          dataHex: prepared.dataHex,
+          request: prepared.browserWalletRequest,
         });
         if (sent.submitted && sent.txHash) {
           const rec = await api.chainRecordWalletTx({
             principalAccount: principal?.principalAccount,
             walletAddress: wallet.accountAddress,
             txHash: sent.txHash,
+            txType: prepared.browserWalletRequest.type,
             actionLabel: 'Anchored live Concordium treasury checkpoint',
           });
           setAnchorStatus({
@@ -215,7 +209,7 @@ export function OverviewView({
         </Alert>
       )}
 
-      {/* 4 Crisp Midday Metric Cards */}
+      {/* Key Clearinghouse Metrics */}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Card>
           <CardPanel className="space-y-1.5 py-4">
