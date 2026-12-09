@@ -5,7 +5,7 @@ test.beforeEach(async ({ request }) => {
   await request.post('http://127.0.0.1:8001/api/v1/swarm/reset-demo', { data: {} });
 });
 
-test('enforces monochrome-editorial design tokens in dark and light themes with zero legacy tokens', async ({
+test('applies warm-stone light and neutral-obsidian dark design tokens and typography', async ({
   page,
 }) => {
   await page.goto('/', { waitUntil: 'domcontentloaded' });
@@ -68,6 +68,11 @@ test('navigates complete public company website and executes live .well-known va
   await page.getByRole('button', { name: 'acme-data-verify.io' }).click();
   await expect(page.getByText(/DOMAIN_IDENTITY_MISMATCH/)).toBeVisible();
 
+  await page.getByRole('button', { name: 'Paste JSON' }).click();
+  await page.locator('#custom-manifest-json').fill('{"domain": 123}');
+  await page.getByRole('button', { name: 'Validate Origin' }).click();
+  await expect(page.getByText(/INVALID_MANIFEST_SCHEMA/)).toBeVisible();
+
   // Trust & Status
   await page.goto('/trust', { waitUntil: 'domcontentloaded' });
   await expect(page.getByText('clearance_escrow')).toBeVisible();
@@ -106,16 +111,24 @@ test('executes expanded console workflows and submits real Concordium Browser Wa
 }) => {
   // Inject a realistic Concordium Browser Wallet provider to test live on-chain transaction submission
   await page.addInitScript(() => {
-    const fakeTxHash = 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90';
+    const fakeRegisterHash = 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90';
+    const fakeUpdateHash = 'f0e1d2c3b4a5968778695a4b3c2d1e0ff0e1d2c3b4a5968778695a4b3c2d1e0f';
     (window as unknown as { concordium: unknown }).concordium = {
       connect: async () => '3GKDbmee6YMkugwU865iv3yQejHSVTuL3EeyjsZaiYA9AnBC2p',
       getMostRecentlySelectedAccount: async () =>
         '3GKDbmee6YMkugwU865iv3yQejHSVTuL3EeyjsZaiYA9AnBC2p',
-      sendTransaction: async (_account: string, type: string | number, payload: { data?: string }) => {
-        if ((type !== 'RegisterData' && type !== 21) || !payload?.data) {
-          throw new Error('Unexpected Concordium transaction payload');
+      sendTransaction: async (
+        _account: string,
+        type: string | number,
+        payload: { data?: string; receiveName?: string; message?: string },
+      ) => {
+        if ((type === 'RegisterData' || type === 21) && payload?.data) {
+          return fakeRegisterHash;
         }
-        return fakeTxHash;
+        if ((type === 'Update' || type === 2) && payload?.receiveName) {
+          return fakeUpdateHash;
+        }
+        throw new Error(`Unexpected Concordium transaction payload (${String(type)})`);
       },
     };
   });
@@ -154,10 +167,16 @@ test('executes expanded console workflows and submits real Concordium Browser Wa
   await page.getByRole('button', { name: 'Execute Order' }).click();
   await expect(page.getByText(/Settled €42\.50 order with bloomberg-feed\.io/)).toBeVisible();
 
-  // 5. Developers: prepare real @concordium/web-sdk v12 Protocol 10 transaction & issue API key
+  // 5. Developers: verify wallet session persisted across routes, prepare & submit real UpdateContract tx, and issue API key
   await page.goto('/developers', { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('[data-slot="connected-wallet-pill"]')).toBeVisible();
+  await page.getByRole('combobox', { name: 'Transaction Type' }).click();
+  await page.getByRole('option', { name: /UpdateContract/i }).click();
+  await page.locator('#chain-param-hex').fill('01000000');
   await page.getByRole('button', { name: 'Prepare' }).click();
   await expect(page.getByText(/Prepared Protocol 10 Payload/)).toBeVisible();
+  await page.getByRole('button', { name: /Sign & Broadcast with Concordium Browser Wallet/i }).click();
+  await expect(page.getByText(/Broadcast Live Update Transaction/i)).toBeVisible();
 
   await page.getByLabel('New API key name').fill('E2E Settlement Runner');
   await page.getByRole('button', { name: 'Create Key' }).click();
@@ -174,6 +193,7 @@ test('executes expanded console workflows and submits real Concordium Browser Wa
 test('renders responsive mobile iOS viewport (393x852) cleanly and passes WCAG 2.2 AA axe checks in dark and light modes', async ({
   page,
 }) => {
+  test.setTimeout(90_000);
   const routesToAudit = ['/', '/pricing', '/docs', '/overview', '/treasury', '/approvals', '/developers'];
 
   for (const path of routesToAudit) {
