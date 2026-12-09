@@ -15,6 +15,8 @@ services:
         value: 'false'
       - key: CLEARANCE_NETWORK
         value: testnet
+      - key: CONCORDIUM_GRPC_TIMEOUT_MS
+        value: '20000'
       - key: CLEARANCE_WEB_ROOT
         value: apps/web/dist
       - key: CIS2_TEURQ_CONTRACT_INDEX

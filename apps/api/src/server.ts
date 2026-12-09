@@ -69,7 +69,10 @@ export function buildTestnetServer(config: AppConfig, webRoot?: string): Fastify
     try {
       const { latestBlockHash } = await liveChain.checkTeurqDeployment(readTeurqDeployment(config));
       return { status: 'ready', network: config.network, capabilities: ['teurq-wallet'], latestBlockHash };
-    } catch {
+    } catch (error) {
+      const code = error instanceof ClearanceError ? error.code
+        : (typeof error === 'object' && error !== null && 'code' in error ? error.code : 'UNKNOWN');
+      console.warn('Concordium Testnet readiness check failed', { code });
       return reply.status(503).send({
         code: 'TESTNET_NOT_READY',
         message: 'The configured Testnet token deployment could not be verified',
