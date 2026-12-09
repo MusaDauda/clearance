@@ -75,11 +75,10 @@ export function OperationalBoundary({
             <div className="space-y-1">
               <AlertTitle className="flex items-center gap-2">
                 <ShieldAlert className="h-4 w-4" aria-hidden="true" />
-                Verification Node Error · InvalidExternalReference (-7206)
+                This page could not load
               </AlertTitle>
               <AlertDescription>
-                CIS-8 external key registration must finalize before minting a CIS-8004 badge.
-                Request ID <span className="font-mono-tabular">req_9c4e7a12</span>. Wait one Concordium block (2.2s) and retry safely.
+                If you are using the public Testnet pilot, open Treasury for the live wallet flow.
               </AlertDescription>
             </div>
             <Button variant="outline" size="sm" onClick={onRecover}>
