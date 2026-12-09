@@ -5,6 +5,7 @@ import {
   buildAgentCard,
   canonicalizeJson,
   Cis2EscrowRail,
+  ConcordiumLiveBridge,
   ConsentRouter,
   DeterministicChainSimulator,
   DossierExporter,
@@ -83,6 +84,7 @@ export interface ApiContext {
   readonly nullifierService: NullifierService;
   readonly dossierExporter: DossierExporter;
   readonly slaWatcher: SlaWatcher;
+  readonly liveChain: ConcordiumLiveBridge;
   readonly merchants: Map<string, MerchantFixture>;
   readonly keys: {
     readonly sponsor: Ed25519KeyMaterial;
@@ -175,6 +177,13 @@ export function createApiContext(config: AppConfig): ApiContext {
     keys.dossier.privateKeyPem,
     keys.dossier.publicKeyHex,
   );
+
+  const liveChain = new ConcordiumLiveBridge({
+    host: config.grpcHost,
+    port: config.grpcPort,
+    network: config.network,
+    timeoutMs: 3500,
+  });
 
   const merchants = new Map<string, MerchantFixture>();
 
@@ -1279,6 +1288,7 @@ export function createApiContext(config: AppConfig): ApiContext {
     nullifierService,
     dossierExporter,
     slaWatcher,
+    liveChain,
     merchants,
     keys,
     events,

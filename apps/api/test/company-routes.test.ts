@@ -220,4 +220,36 @@ describe('Expanded institutional clearinghouse API routes', () => {
     expect(billing.statusCode).toBe(200);
     expect(billing.json().invoices.length).toBeGreaterThanOrEqual(2);
   });
+
+  it('prepares real @concordium/web-sdk Protocol 10 transactions and validates live chain routes', async () => {
+    running = await buildServer();
+    const { app, ctx } = running;
+    const defaultSender = [...ctx.store.principals.keys()][0]!;
+
+    const consensus = await app.inject({ method: 'GET', url: '/api/v1/chain/consensus' });
+    expect(consensus.statusCode).toBe(200);
+    expect(consensus.json().protocolVersion).toBe('10');
+
+    const accountLookup = await app.inject({
+      method: 'GET',
+      url: `/api/v1/chain/account/${defaultSender}`,
+    });
+    expect(accountLookup.statusCode).toBe(200);
+    expect(accountLookup.json().validFormat).toBe(true);
+
+    const prepared = await app.inject({
+      method: 'POST',
+      url: '/api/v1/chain/prepare-tx',
+      payload: {
+        senderAddress: defaultSender,
+        kind: 'register_data',
+        anchorTag: 'ARTICLE12_DOSSIER',
+        anchorPayload: { orderId: 4091, status: 'Released' },
+      },
+    });
+    expect(prepared.statusCode).toBe(200);
+    expect(prepared.json().prepared.protocolVersion).toBe('10');
+    expect(prepared.json().prepared.browserWalletRequest.type).toBe('RegisterData');
+    expect(JSON.parse(prepared.json().prepared.signableJson).payload.type).toBe('registerData');
+  });
 });

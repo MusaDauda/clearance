@@ -12,3 +12,4 @@ export * from './reputation/nullifier.js';
 export * from './compliance/dossier.js';
 export * from './lei/issuer.js';
 export * from './agent/client.js';
+export * from './chain/concordium-live.js';

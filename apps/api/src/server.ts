@@ -20,6 +20,7 @@ import { registerPolicyRoutes } from './routes/policies.js';
 import { registerMerchantRoutes } from './routes/merchants.js';
 import { registerDeveloperRoutes } from './routes/developers.js';
 import { registerCompanyRoutes } from './routes/company.js';
+import { registerChainRoutes } from './routes/chain.js';
 
 export interface BuiltServer {
   readonly app: FastifyInstance;
@@ -68,6 +69,7 @@ export async function buildServer(configOverride?: Partial<AppConfig>): Promise<
   await registerMerchantRoutes(app, ctx);
   await registerDeveloperRoutes(app, ctx);
   await registerCompanyRoutes(app, ctx);
+  await registerChainRoutes(app, ctx);
 
   app.addHook('onResponse', async (req, reply) => {
     const rawUrl = req.url.split('?')[0] ?? req.url;
