@@ -182,7 +182,7 @@ export function createApiContext(config: AppConfig): ApiContext {
     host: config.grpcHost,
     port: config.grpcPort,
     network: config.network,
-    timeoutMs: 3500,
+    timeoutMs: config.grpcTimeoutMs,
   });
 
   const merchants = new Map<string, MerchantFixture>();

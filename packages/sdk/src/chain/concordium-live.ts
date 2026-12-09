@@ -2,15 +2,26 @@ import {
   AccountAddress,
   buildBasicAccountSigner,
   CcdAmount,
+  CIS2Contract,
   ContractAddress,
+  ContractEvent,
   DataBlob,
   Energy,
+  deserializeCIS2Event,
+  ModuleReference,
   Parameter,
   ReceiveName,
   SequenceNumber,
   Transaction,
   TransactionExpiry,
   TransactionHash,
+  TransactionEventTag,
+  TransactionKindString,
+  RejectReasonTag,
+  TransactionSummaryType,
+  isRpcError,
+  verifyMessageSignature,
+  type AccountTransactionSignature,
 } from '@concordium/web-sdk';
 import { ConcordiumGRPCNodeClient, credentials } from '@concordium/web-sdk/nodejs';
 import { canonicalizeJson, sha256Hex } from '../crypto/jcs.js';
@@ -50,6 +61,23 @@ export interface LiveTransactionLookupResult {
   readonly foundOnChain: boolean;
   readonly txHash: string;
   readonly status: 'received' | 'committed' | 'finalized' | 'not_found';
+  readonly executionOutcome: 'success' | 'rejected' | 'unknown' | null;
+  readonly rejectReason: string | null;
+  readonly transactionType: string | null;
+  readonly failedTransactionType: string | null;
+  readonly sender: string | null;
+  readonly target: string | null;
+  readonly entrypoint: string | null;
+  readonly tokenEvents: Array<{
+    readonly standard: 'CIS-2';
+    readonly contract: string;
+    readonly eventType: string;
+    readonly tokenId: string | null;
+    readonly amount: string | null;
+    readonly from: string | null;
+    readonly to: string | null;
+    readonly owner: string | null;
+  }>;
   readonly blockHashes: string[];
   readonly costMicroCcd: string | null;
   readonly summary: string;
@@ -70,6 +98,33 @@ export interface PrepareConcordiumTxInput {
   readonly amountMicroCcd?: number;
   readonly maxEnergy?: number;
   readonly expirySeconds?: number;
+}
+
+export interface TestnetTeurqDeployment {
+  readonly genesisHash: string;
+  readonly moduleReference: string;
+  readonly index: bigint;
+}
+
+const TEURQ_MINT_ENTRYPOINT = 'clearance_cis2_teurq.faucet_mint';
+const MAX_TEURQ_MINT_MINOR = 10_000_000_000n;
+const CIS2_MINT_EVENT = 1; // SDK's decoded CIS-2 event type.
+
+export function encodeTeurqMintAmount(amountMinor: bigint): string {
+  if (amountMinor < 1n || amountMinor > MAX_TEURQ_MINT_MINOR) {
+    throw new ClearanceError('INVALID_MINT_AMOUNT', 'Expected 1 to 10000000000 tEURQ minor units', 400);
+  }
+  const bytes = Buffer.alloc(8);
+  bytes.writeBigUInt64LE(amountMinor);
+  return bytes.toString('hex');
+}
+
+function parseTeurqAccount(address: string): AccountAddress.Type {
+  try {
+    return AccountAddress.fromBase58(address);
+  } catch {
+    throw new ClearanceError('INVALID_ACCOUNT_ADDRESS', 'Expected a Concordium account address', 400);
+  }
 }
 
 export interface PreparedConcordiumTx {
@@ -126,6 +181,152 @@ export class ConcordiumLiveBridge {
       );
     }
     return this.sharedClient;
+  }
+
+  async verifyWalletMessage(input: {
+    genesisHash: string;
+    address: string;
+    message: string;
+    signature: AccountTransactionSignature;
+  }): Promise<boolean> {
+    const address = parseTeurqAccount(input.address);
+    const client = this.createClient();
+    const info = await (async () => {
+      try {
+        const consensus = await client.getConsensusStatus();
+        if (this.network !== 'testnet' || consensus.genesisBlock.toString() !== input.genesisHash) {
+          throw new ClearanceError('WRONG_CHAIN', 'Concordium Testnet genesis mismatch', 503);
+        }
+        return await client.getAccountInfo(address, consensus.lastFinalizedBlock);
+      } catch (error) {
+        if (error instanceof ClearanceError) throw error;
+        if (isRpcError(error) && error.code === 'NOT_FOUND') return null;
+        throw new ClearanceError('TESTNET_NODE_UNAVAILABLE', 'Could not read wallet credentials from Concordium Testnet', 503);
+      }
+    })();
+    // One account can have aliases. Use its canonical address as the authenticated principal.
+    if (!info || info.accountAddress.toString() !== input.address) return false;
+    return verifyMessageSignature(input.message, input.signature, info);
+  }
+
+  private async verifyTeurqDeployment(deployment: TestnetTeurqDeployment) {
+    const client = this.createClient();
+    const consensus = await client.getConsensusStatus();
+    if (this.network !== 'testnet' || consensus.genesisBlock.toString() !== deployment.genesisHash) {
+      throw new ClearanceError('WRONG_CHAIN', 'Concordium Testnet genesis mismatch', 503);
+    }
+    const contract = ContractAddress.create(deployment.index, 0n);
+    const block = consensus.lastFinalizedBlock;
+    const instance = await client.getInstanceInfo(contract, block);
+    if (
+      instance.name.toString() !== 'init_clearance_cis2_teurq' ||
+      instance.sourceModule.toString() !== deployment.moduleReference ||
+      !instance.methods.some((method) => method.toString() === TEURQ_MINT_ENTRYPOINT)
+    ) {
+      throw new ClearanceError('WRONG_TOKEN_INSTANCE', 'tEURQ contract does not match the deployment', 503);
+    }
+    return { client, contract, block };
+  }
+
+  async checkTeurqDeployment(deployment: TestnetTeurqDeployment) {
+    const { block } = await this.verifyTeurqDeployment(deployment);
+    return { latestBlockHash: block.toString() };
+  }
+
+  async getTeurqBalance(deployment: TestnetTeurqDeployment, address: string) {
+    const account = parseTeurqAccount(address);
+    const { client, contract, block } = await this.verifyTeurqDeployment(deployment);
+    const token = await CIS2Contract.create(client, contract);
+    const balance = await token.balanceOf({ address: account, tokenId: '' }, block);
+    return { balanceMinor: balance.toString(), blockHash: block.toString() };
+  }
+
+  async prepareTeurqFaucet(deployment: TestnetTeurqDeployment, address: string) {
+    const account = parseTeurqAccount(address);
+    const { client, contract, block } = await this.verifyTeurqDeployment(deployment);
+    const receiveName = ReceiveName.fromString(TEURQ_MINT_ENTRYPOINT);
+    const amountMinor = 1_000_000n;
+    const parameter = Parameter.fromHexString(encodeTeurqMintAmount(amountMinor));
+    const [schema, dryRun] = await Promise.all([
+      client.getEmbeddedSchema(ModuleReference.fromHexString(deployment.moduleReference), block),
+      client.invokeContract({ contract, invoker: account, method: receiveName, parameter }, block),
+    ]);
+    if (schema?.type !== 'versioned' || dryRun.tag !== 'success') {
+      throw new ClearanceError('MINT_PREFLIGHT_FAILED', 'The wallet mint could not be prepared against the deployed contract', 422);
+    }
+    return {
+      contractIndex: deployment.index.toString(),
+      receiveName: receiveName.toString(),
+      amountMinor: amountMinor.toString(),
+      maxEnergy: '3000',
+      schema: Buffer.from(schema.buffer).toString('base64'),
+    };
+  }
+
+  async verifyTeurqMint(
+    deployment: TestnetTeurqDeployment,
+    expected: { txHash: string; address: string; amountMinor: bigint },
+  ) {
+    const parameter = encodeTeurqMintAmount(expected.amountMinor);
+    const account = parseTeurqAccount(expected.address);
+    const { client, contract } = await this.verifyTeurqDeployment(deployment);
+    const hash = TransactionHash.fromHexString(expected.txHash);
+    const status = await client.getBlockItemStatus(hash).catch((error: unknown) => {
+      if (error && typeof error === 'object' && 'code' in error && error.code === 'NOT_FOUND') return undefined;
+      throw error;
+    });
+    if (status?.status !== 'finalized') {
+      throw new ClearanceError('MINT_AWAITING_FINALITY', 'Mint has not finalized', 409);
+    }
+    const { blockHash, summary } = status.outcome;
+    if (
+      summary?.type !== TransactionSummaryType.AccountTransaction ||
+      summary.transactionType !== TransactionKindString.Update ||
+      !AccountAddress.equals(summary.sender, account)
+    ) {
+      throw new ClearanceError('INVALID_MINT_RECEIPT', 'Expected a successful contract update by the mint recipient', 422);
+    }
+    const [update] = summary.events;
+    if (
+      summary.events.length !== 1 ||
+      update?.tag !== TransactionEventTag.Updated ||
+      !ContractAddress.equals(update.address, contract) ||
+      update.receiveName.toString() !== TEURQ_MINT_ENTRYPOINT ||
+      Parameter.toHexString(update.message) !== parameter
+    ) {
+      throw new ClearanceError('INVALID_MINT_RECEIPT', 'Finalized contract update does not match the requested mint', 422);
+    }
+    const hasMint = update.events.some((log) => {
+      const event = deserializeCIS2Event(log);
+      const tokenIdLength = ContractEvent.toBuffer(log)[1];
+      return event.type === CIS2_MINT_EVENT &&
+        tokenIdLength === 0 && event.tokenAmount === expected.amountMinor &&
+        AccountAddress.instanceOf(event.owner) && AccountAddress.equals(event.owner, account);
+    });
+    if (!hasMint) {
+      throw new ClearanceError('MINT_EVENT_MISSING', 'Finalized update did not emit the matching CIS-2 mint', 422);
+    }
+
+    const blockInfo = await client.getBlockInfo(blockHash);
+    const token = await CIS2Contract.create(client, contract);
+    const query = { address: account, tokenId: '' };
+    const [before, after] = await Promise.all([
+      token.balanceOf(query, blockInfo.blockParent),
+      token.balanceOf(query, blockHash),
+    ]);
+    return {
+      txHash: hash.toString(),
+      blockHash: blockHash.toString(),
+      blockTime: blockInfo.blockSlotTime.toISOString(),
+      address: expected.address,
+      contract: contract.toString(),
+      mintedMinor: expected.amountMinor.toString(),
+      balanceBeforeMinor: before.toString(),
+      balanceAfterMinor: after.toString(),
+      blockBalanceDeltaMinor: (after - before).toString(),
+      userGasMicroCcd: summary.cost.toString(),
+      ccdscanUrl: `${this.ccdscanBaseUrl}/?dcount=1&dentity=transaction&dhash=${hash}`,
+    };
   }
 
   async getConsensusSnapshot(fallbackBlock?: {
@@ -244,22 +445,28 @@ export class ConcordiumLiveBridge {
         ccdscanUrl,
       };
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Account not found on node';
-      return {
-        validFormat: true,
-        foundOnChain: false,
-        address: trimmed,
-        network: this.network,
-        totalMicroCcd: '0',
-        availableMicroCcd: '0',
-        stakedMicroCcd: '0',
-        nextNonce: 1,
-        credentialsCount: 0,
-        ccdscanUrl,
-        note: msg.includes('NOT_FOUND') || msg.includes('not found')
-          ? `Account has not been initialized on Concordium ${this.network} yet. Fund it via Concordium Browser Wallet to broadcast live transactions.`
-          : msg,
-      };
+      if (isRpcError(err) && err.code.toUpperCase() === 'NOT_FOUND') {
+        return {
+          validFormat: true,
+          foundOnChain: false,
+          address: trimmed,
+          network: this.network,
+          totalMicroCcd: '0',
+          availableMicroCcd: '0',
+          stakedMicroCcd: '0',
+          nextNonce: 1,
+          credentialsCount: 0,
+          ccdscanUrl,
+          note: `Account has not been initialized on Concordium ${this.network} yet. Fund it via Concordium Browser Wallet to broadcast live transactions.`,
+        };
+      }
+
+      throw new ClearanceError(
+        'TESTNET_NODE_UNAVAILABLE',
+        'Could not query account information from Concordium Testnet',
+        503,
+        'Retry after the configured Concordium node is reachable.',
+      );
     }
   }
 
@@ -274,57 +481,186 @@ export class ConcordiumLiveBridge {
     }
     const ccdscanUrl = `${this.ccdscanBaseUrl}/?dcount=1&dentity=transaction&dhash=${clean}`;
 
+    const hash = TransactionHash.fromHexString(clean);
+    let status: Awaited<ReturnType<ConcordiumGRPCNodeClient['getBlockItemStatus']>> | undefined;
     try {
-      const client = this.createClient();
-      const status = await client.getBlockItemStatus(TransactionHash.fromHexString(clean));
-      if (status.status === 'received') {
+      status = await this.createClient().getBlockItemStatus(hash);
+    } catch (err) {
+      if (isRpcError(err) && err.code.toUpperCase() === 'NOT_FOUND') {
         return {
-          foundOnChain: true,
+          foundOnChain: false,
           txHash: clean,
-          status: 'received',
+          status: 'not_found',
+          executionOutcome: null,
+          rejectReason: null,
+          transactionType: null,
+          failedTransactionType: null,
+          sender: null,
+          target: null,
+          entrypoint: null,
+          tokenEvents: [],
           blockHashes: [],
           costMicroCcd: null,
-          summary: 'Received in Concordium node mempool; awaiting block inclusion',
+          summary: 'Not found on the queried Concordium node',
           ccdscanUrl,
         };
       }
-      if (status.status === 'committed') {
-        const hashes = Object.keys(status.outcomes);
-        return {
-          foundOnChain: true,
-          txHash: clean,
-          status: 'committed',
-          blockHashes: hashes,
-          costMicroCcd: null,
-          summary: `Committed in ${hashes.length} block(s); awaiting BFT finalization`,
-          ccdscanUrl,
-        };
-      }
-      const outcome = status.outcome;
-      const costMicroCcd =
-        outcome.summary && 'cost' in outcome.summary
-          ? String(outcome.summary.cost)
-          : null;
-      return {
-        foundOnChain: true,
-        txHash: clean,
-        status: 'finalized',
-        blockHashes: [outcome.blockHash.toString()],
-        costMicroCcd,
-        summary: `Finalized in block ${outcome.blockHash.toString().slice(0, 14)}...`,
-        ccdscanUrl,
-      };
-    } catch {
+
+      throw new ClearanceError(
+        'TESTNET_NODE_UNAVAILABLE',
+        'Could not query transaction status from Concordium Testnet',
+        503,
+        'Retry after the configured Concordium node is reachable.',
+      );
+    }
+
+    if (!status) {
       return {
         foundOnChain: false,
         txHash: clean,
         status: 'not_found',
+        executionOutcome: null,
+        rejectReason: null,
+        transactionType: null,
+        failedTransactionType: null,
+        sender: null,
+        target: null,
+        entrypoint: null,
+        tokenEvents: [],
         blockHashes: [],
         costMicroCcd: null,
-        summary: 'Not found on public Concordium node (local deterministic receipt or pending broadcast)',
+        summary: 'Not found on the queried Concordium node',
         ccdscanUrl,
       };
     }
+
+    if (status.status === 'received') {
+      return {
+        foundOnChain: true,
+        txHash: clean,
+        status: 'received',
+        executionOutcome: null,
+        rejectReason: null,
+        transactionType: null,
+        failedTransactionType: null,
+        sender: null,
+        target: null,
+        entrypoint: null,
+        tokenEvents: [],
+        blockHashes: [],
+        costMicroCcd: null,
+        summary: 'Received in Concordium node mempool; awaiting block inclusion',
+        ccdscanUrl,
+      };
+    }
+    if (status.status === 'committed') {
+      const hashes = status.outcomes.map(({ blockHash }) => blockHash.toString());
+      return {
+        foundOnChain: true,
+        txHash: clean,
+        status: 'committed',
+        executionOutcome: null,
+        rejectReason: null,
+        transactionType: null,
+        failedTransactionType: null,
+        sender: null,
+        target: null,
+        entrypoint: null,
+        tokenEvents: [],
+        blockHashes: hashes,
+        costMicroCcd: null,
+        summary: `Committed in ${hashes.length} block(s); awaiting BFT finalization`,
+        ccdscanUrl,
+      };
+    }
+    const outcome = status.outcome;
+    const costMicroCcd =
+      outcome.summary && 'cost' in outcome.summary
+        ? String(outcome.summary.cost)
+        : null;
+    let executionOutcome: LiveTransactionLookupResult['executionOutcome'] = 'unknown';
+    let rejectReason: string | null = null;
+    let transactionType: string | null = null;
+    let failedTransactionType: string | null = null;
+    let sender: string | null = null;
+    let target: string | null = null;
+    let entrypoint: string | null = null;
+    const tokenEvents: Array<LiveTransactionLookupResult['tokenEvents'][number]> = [];
+    if (outcome.summary) {
+      executionOutcome = 'success';
+      if (outcome.summary.type === TransactionSummaryType.AccountTransaction) {
+        const accountSummary = outcome.summary;
+        transactionType = accountSummary.transactionType;
+        sender = accountSummary.sender.toString();
+        if (accountSummary.transactionType === TransactionKindString.Failed) {
+          executionOutcome = 'rejected';
+          failedTransactionType = accountSummary.failedTransactionType ?? null;
+          rejectReason = accountSummary.rejectReason?.tag ?? null;
+          const failedReceive = accountSummary.rejectReason;
+          if (failedReceive?.tag === RejectReasonTag.RejectedReceive) {
+            target = ContractAddress.toString(failedReceive.contractAddress);
+            entrypoint = failedReceive.receiveName.toString();
+          }
+        } else if (accountSummary.transactionType === TransactionKindString.Update) {
+          for (const trace of accountSummary.events) {
+            if (!trace || trace.tag !== TransactionEventTag.Updated) continue;
+            const contract = ContractAddress.toString(trace.address);
+            target ??= contract;
+            entrypoint ??= trace.receiveName.toString();
+            for (const log of trace.events) {
+              try {
+                const event = deserializeCIS2Event(log);
+                const eventBytes = ContractEvent.toBuffer(log);
+                const tokenIdLength = eventBytes[1] ?? 0;
+                const tokenId = Buffer.from(eventBytes.subarray(2, 2 + tokenIdLength)).toString('hex');
+                const formatAddress = (value: unknown): string | null => {
+                  if (AccountAddress.instanceOf(value)) return value.toString();
+                  if (ContractAddress.instanceOf(value)) return ContractAddress.toString(value);
+                  return null;
+                };
+                const eventType = ['Transfer', 'Mint', 'Burn', 'UpdateOperatorOf', 'TokenMetadata', 'Custom'][event.type] ?? String(event.type);
+                tokenEvents.push({
+                  standard: 'CIS-2',
+                  contract,
+                  eventType,
+                  tokenId: 'tokenId' in event ? tokenId : null,
+                  amount: 'tokenAmount' in event ? event.tokenAmount.toString() : null,
+                  from: 'from' in event ? formatAddress(event.from) : null,
+                  to: 'to' in event ? formatAddress(event.to) : null,
+                  owner: 'owner' in event ? formatAddress(event.owner) : null,
+                });
+              } catch {
+                // Non-CIS-2 contract events remain available in the finalized raw summary.
+              }
+            }
+          }
+        } else if (accountSummary.transactionType === TransactionKindString.Transfer) {
+          target = accountSummary.transfer.to.toString();
+        }
+      }
+    }
+    const outcomeLabel = executionOutcome === 'rejected'
+      ? `Finalized with rejected execution${rejectReason ? ` (${rejectReason})` : ''}`
+      : executionOutcome === 'success'
+        ? 'Finalized successfully'
+        : 'Finalized with an outcome unknown to this SDK';
+    return {
+      foundOnChain: true,
+      txHash: clean,
+      status: 'finalized',
+      executionOutcome,
+      rejectReason,
+      transactionType,
+      failedTransactionType,
+      sender,
+      target,
+      entrypoint,
+      tokenEvents,
+      blockHashes: [outcome.blockHash.toString()],
+      costMicroCcd,
+      summary: `${outcomeLabel} in block ${outcome.blockHash.toString().slice(0, 14)}...`,
+      ccdscanUrl,
+    };
   }
 
   async prepareTransaction(input: PrepareConcordiumTxInput): Promise<PreparedConcordiumTx> {

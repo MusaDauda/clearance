@@ -2,14 +2,67 @@ import type { FastifyInstance } from 'fastify';
 import { ClearanceError, type PrepareConcordiumTxInput } from '@clearance/sdk';
 import type { ApiContext } from '../context.js';
 
-export async function registerChainRoutes(app: FastifyInstance, ctx: ApiContext): Promise<void> {
+export function readTeurqDeployment(config: ApiContext['config']) {
+  const moduleReference = config.teurqModuleReference;
+  if (!moduleReference || !/^[0-9a-f]{64}$/.test(moduleReference)) {
+    throw new ClearanceError('TEURQ_DEPLOYMENT_UNCONFIGURED', 'A verified tEURQ deployment is required', 503);
+  }
+  return { genesisHash: config.genesisHash, index: config.contracts.cis2Teurq, moduleReference };
+}
+
+export function registerChainReadRoutes(
+  app: FastifyInstance,
+  ctx: Pick<ApiContext, 'config' | 'liveChain'>,
+  sandbox?: ApiContext['simulator'],
+): void {
+  const tokenDeployment = () => readTeurqDeployment(ctx.config);
+
+  app.get('/api/v1/chain/teurq/faucet', async () => {
+    if (ctx.config.offlineMode && !ctx.config.teurqModuleReference) {
+      return { enabled: false, contractIndex: null };
+    }
+    const { index } = tokenDeployment();
+    return {
+      enabled: true,
+      contractIndex: index.toString(),
+      authenticatedOperations: !ctx.config.offlineMode && Boolean(ctx.config.databaseUrl && ctx.config.walletOrigin),
+    };
+  });
+
+  app.get<{ Params: { address: string } }>('/api/v1/chain/teurq/faucet/:address', async (req) => {
+    return ctx.liveChain.prepareTeurqFaucet(tokenDeployment(), req.params.address);
+  });
+
+  app.get<{ Params: { address: string } }>('/api/v1/chain/teurq/:address', async (req) => {
+    return ctx.liveChain.getTeurqBalance(tokenDeployment(), req.params.address);
+  });
+
+  app.get<{ Params: { txHash: string }; Querystring: { address?: string; amountMinor?: string } }>(
+    '/api/v1/chain/teurq/mint/:txHash',
+    async (req) => {
+      const { address, amountMinor } = req.query;
+      if (!address || !amountMinor || !/^[1-9][0-9]{0,10}$/.test(amountMinor) || !/^[a-f0-9]{64}$/i.test(req.params.txHash)) {
+        throw new ClearanceError('INVALID_MINT_QUERY', 'Expected wallet address, integer amountMinor, and tx hash', 400);
+      }
+      return ctx.liveChain.verifyTeurqMint(tokenDeployment(), {
+        address,
+        amountMinor: BigInt(amountMinor),
+        txHash: req.params.txHash,
+      });
+    },
+  );
+
   app.get('/api/v1/chain/consensus', async () => {
-    const simBlock = ctx.simulator.getLatestBlock();
-    return ctx.liveChain.getConsensusSnapshot({
+    const simBlock = sandbox?.getLatestBlock();
+    const snapshot = await ctx.liveChain.getConsensusSnapshot(simBlock && {
       blockHash: simBlock.blockHash,
       blockHeight: simBlock.blockHeight,
       genesisHash: ctx.config.genesisHash,
     });
+    if (!sandbox && (!snapshot.live || snapshot.genesisBlock !== ctx.config.genesisHash)) {
+      throw new ClearanceError('TESTNET_NODE_UNAVAILABLE', 'Could not verify the configured Testnet node', 503);
+    }
+    return snapshot;
   });
 
   app.get<{ Params: { address: string } }>('/api/v1/chain/account/:address', async (req) => {
@@ -19,7 +72,10 @@ export async function registerChainRoutes(app: FastifyInstance, ctx: ApiContext)
   app.get<{ Params: { txHash: string } }>('/api/v1/chain/tx/:txHash', async (req) => {
     return ctx.liveChain.lookupTransaction(req.params.txHash);
   });
+}
 
+export async function registerChainRoutes(app: FastifyInstance, ctx: ApiContext): Promise<void> {
+  registerChainReadRoutes(app, ctx, ctx.simulator);
   app.post<{ Body: PrepareConcordiumTxInput & { useServerSponsor?: boolean } }>(
     '/api/v1/chain/prepare-tx',
     async (req) => {

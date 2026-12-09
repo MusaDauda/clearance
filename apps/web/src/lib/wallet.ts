@@ -32,6 +32,12 @@ export interface ConcordiumInjectedProvider {
   removeListener?: (eventName: string, listener: (...args: unknown[]) => void) => void;
 }
 
+export async function signWalletMessage(accountAddress: string, message: string) {
+  const wallet = window.concordium;
+  if (!wallet?.signMessage) throw new Error('The Concordium wallet cannot sign the sign-in challenge.');
+  return wallet.signMessage(accountAddress, message);
+}
+
 declare global {
   interface Window {
     concordium?: ConcordiumInjectedProvider;
@@ -278,4 +284,30 @@ export async function submitBrowserWalletAnchorTx(params: {
       payload: { data: params.dataHex },
     },
   });
+}
+
+export async function submitTeurqWalletMint(params: {
+  accountAddress: string;
+  contractIndex: string;
+  receiveName: string;
+  amountMinor: string;
+  maxEnergy: string;
+  schema: string;
+}): Promise<string> {
+  const wallet = window.concordium;
+  if (!wallet?.sendTransaction) throw new Error('Open Clearance in Chrome with the Concordium Testnet wallet.');
+  const { AccountTransactionType, CcdAmount, ContractAddress, Energy, ReceiveName } =
+    await import('@concordium/web-sdk');
+  return wallet.sendTransaction(
+    params.accountAddress,
+    AccountTransactionType.Update,
+    {
+      amount: CcdAmount.fromMicroCcd(0n),
+      address: ContractAddress.create(BigInt(params.contractIndex), 0n),
+      receiveName: ReceiveName.fromString(params.receiveName),
+      maxContractExecutionEnergy: Energy.create(BigInt(params.maxEnergy)),
+    },
+    { amount: Number(params.amountMinor) },
+    params.schema,
+  );
 }

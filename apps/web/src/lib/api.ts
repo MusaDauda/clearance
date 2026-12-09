@@ -276,8 +276,8 @@ export interface ApiFetchResult<T> {
 
 async function request<T>(path: string, init?: RequestInit): Promise<ApiFetchResult<T>> {
   const res = await fetch(path, {
-    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
     ...init,
+    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
   });
   const data = (await res.json()) as T;
   return { status: res.status, ok: res.ok, data };
@@ -306,6 +306,33 @@ export function patchJson<T>(path: string, body?: unknown): Promise<ApiFetchResu
 }
 
 export const api = {
+  teurqFaucet: () => getJson<{ enabled: boolean; contractIndex: string | null; authenticatedOperations?: boolean }>('/api/v1/chain/teurq/faucet'),
+  walletChallenge: (address: string) => postJson<{ challengeId: string; message: string }>('/api/v1/wallet/challenge', { address }),
+  walletSession: (challengeId: string, signature: Record<string, Record<string, string>>) =>
+    postJson<{ token: string; account: string; expiresAt: string; message?: string }>('/api/v1/wallet/session', { challengeId, signature }),
+  createTeurqIntent: (token: string, key: string) => request<{
+    operationId: string; contractIndex: string; receiveName: string; amountMinor: string; maxEnergy: string; schema: string; message?: string;
+  }>('/api/v1/wallet/teurq-intents', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Idempotency-Key': key }, body: '{}' }),
+  recordTeurqMint: (token: string, operationId: string, txHash: string) => request<{
+    mintedMinor: string; userGasMicroCcd: string; ccdscanUrl: string; txHash: string; blockTime: string; message?: string; code?: string;
+  }>('/api/v1/chain/record-wallet-tx', { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: JSON.stringify({ operationId, txHash }) }),
+  teurqBalance: (address: string) =>
+    getJson<{ balanceMinor: string; blockHash: string }>(`/api/v1/chain/teurq/${encodeURIComponent(address)}`),
+  prepareTeurqFaucet: (address: string) => getJson<{
+    contractIndex: string;
+    receiveName: string;
+    amountMinor: string;
+    maxEnergy: string;
+    schema: string;
+  }>(`/api/v1/chain/teurq/faucet/${encodeURIComponent(address)}`),
+  teurqMintReceipt: (address: string, txHash: string) => request<{
+    mintedMinor: string;
+    userGasMicroCcd: string;
+    ccdscanUrl: string;
+    txHash: string;
+    blockTime: string;
+    message?: string;
+  }>(`/api/v1/chain/teurq/mint/${encodeURIComponent(txHash)}?address=${encodeURIComponent(address)}&amountMinor=1000000`),
   telemetry: (principal?: string) =>
     getJson<TelemetryResponse>(`/api/v1/telemetry${principal ? `?principal=${encodeURIComponent(principal)}` : ''}`),
   topology: (principal?: string) =>
@@ -787,6 +814,23 @@ export interface LiveTxInfo {
   foundOnChain: boolean;
   txHash: string;
   status: 'received' | 'committed' | 'finalized' | 'not_found';
+  executionOutcome: 'success' | 'rejected' | 'unknown' | null;
+  rejectReason: string | null;
+  transactionType: string | null;
+  failedTransactionType: string | null;
+  sender: string | null;
+  target: string | null;
+  entrypoint: string | null;
+  tokenEvents: Array<{
+    standard: 'CIS-2';
+    contract: string;
+    eventType: string;
+    tokenId: string | null;
+    amount: string | null;
+    from: string | null;
+    to: string | null;
+    owner: string | null;
+  }>;
   blockHashes: string[];
   costMicroCcd: string | null;
   summary: string;

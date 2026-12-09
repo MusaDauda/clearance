@@ -2,11 +2,14 @@ export interface AppConfig {
   readonly host: string;
   readonly port: number;
   readonly databaseUrl?: string;
+  readonly walletOrigin?: string;
   readonly network: 'testnet' | 'mainnet';
   readonly offlineMode: boolean;
   readonly grpcHost: string;
   readonly grpcPort: number;
+  readonly grpcTimeoutMs: number;
   readonly genesisHash: string;
+  readonly teurqModuleReference?: string;
   readonly agentRegistryMcpUrl: string;
   readonly web3IdVerifierUrl: string;
   readonly contracts: {
@@ -28,15 +31,18 @@ export interface AppConfig {
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   return {
     host: env.API_HOST ?? '127.0.0.1',
-    port: Number(env.API_PORT ?? '8001'),
+    port: Number(env.API_PORT ?? env.PORT ?? '8001'),
     databaseUrl: env.DATABASE_URL && env.USE_POSTGRES === 'true' ? env.DATABASE_URL : undefined,
+    walletOrigin: env.CLEARANCE_WALLET_ORIGIN?.trim() || undefined,
     network: env.CLEARANCE_NETWORK === 'mainnet' ? 'mainnet' : 'testnet',
     offlineMode: env.CLEARANCE_OFFLINE_MODE !== 'false',
     grpcHost: env.CONCORDIUM_GRPC_HOST ?? 'grpc.testnet.concordium.com',
     grpcPort: Number(env.CONCORDIUM_GRPC_PORT ?? '20000'),
+    grpcTimeoutMs: Number(env.CONCORDIUM_GRPC_TIMEOUT_MS ?? '10000'),
     genesisHash:
       env.CONCORDIUM_GENESIS_HASH ??
       '4221332d34e1694168c2a0c0b3fd0f273809612cb13d000d5c2e00e85f50f796',
+    teurqModuleReference: env.CIS2_TEURQ_MODULE_REFERENCE?.trim().toLowerCase(),
     agentRegistryMcpUrl:
       env.AGENT_REGISTRY_MCP_URL ?? 'https://agent-registry-mcp.concordium.com',
     web3IdVerifierUrl:

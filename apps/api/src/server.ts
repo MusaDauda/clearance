@@ -1,6 +1,7 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import cors from '@fastify/cors';
-import { ClearanceError } from '@clearance/sdk';
+import fastifyStatic from '@fastify/static';
+import { ClearanceError, ConcordiumLiveBridge } from '@clearance/sdk';
 import { loadConfig, type AppConfig } from './config.js';
 import { createApiContext, type ApiContext } from './context.js';
 import { registerHealthRoutes } from './routes/health.js';
@@ -20,23 +21,20 @@ import { registerPolicyRoutes } from './routes/policies.js';
 import { registerMerchantRoutes } from './routes/merchants.js';
 import { registerDeveloperRoutes } from './routes/developers.js';
 import { registerCompanyRoutes } from './routes/company.js';
-import { registerChainRoutes } from './routes/chain.js';
+import { readTeurqDeployment, registerChainReadRoutes, registerChainRoutes } from './routes/chain.js';
+import { registerLiveWalletRoutes } from './routes/live-wallet.js';
 
 export interface BuiltServer {
   readonly app: FastifyInstance;
   readonly ctx: ApiContext;
 }
 
-export async function buildServer(configOverride?: Partial<AppConfig>): Promise<BuiltServer> {
-  const config: AppConfig = { ...loadConfig(), ...configOverride };
-  const ctx = createApiContext(config);
-
+function createHttpServer(): FastifyInstance {
   const app = Fastify({
     logger: false,
     bodyLimit: 2 * 1024 * 1024,
   });
 
-  await app.register(cors, { origin: true });
 
   app.setErrorHandler((err, req, reply) => {
     if (err instanceof ClearanceError) {
@@ -52,6 +50,71 @@ export async function buildServer(configOverride?: Partial<AppConfig>): Promise<
     });
   });
 
+  return app;
+}
+
+export function buildTestnetServer(config: AppConfig, webRoot?: string): FastifyInstance {
+  if (config.offlineMode || config.network !== 'testnet') {
+    throw new Error('The live server requires explicit Concordium Testnet configuration');
+  }
+  const app = createHttpServer();
+  const liveChain = new ConcordiumLiveBridge({
+    host: config.grpcHost,
+    port: config.grpcPort,
+    network: config.network,
+    timeoutMs: config.grpcTimeoutMs,
+  });
+  app.get('/health/live', async () => ({ status: 'ok', service: 'clearance-api', mode: 'testnet' }));
+  app.get('/health/ready', async (_req, reply) => {
+    try {
+      const { latestBlockHash } = await liveChain.checkTeurqDeployment(readTeurqDeployment(config));
+      return { status: 'ready', network: config.network, capabilities: ['teurq-wallet'], latestBlockHash };
+    } catch {
+      return reply.status(503).send({
+        code: 'TESTNET_NOT_READY',
+        message: 'The configured Testnet token deployment could not be verified',
+        status: 'unavailable',
+      });
+    }
+  });
+  registerChainReadRoutes(app, { config, liveChain });
+  if (config.databaseUrl && config.walletOrigin) {
+    if (new URL(config.walletOrigin).origin !== config.walletOrigin) {
+      throw new Error('CLEARANCE_WALLET_ORIGIN must be an exact origin without a path or trailing slash');
+    }
+    registerLiveWalletRoutes(app, {
+      databaseUrl: config.databaseUrl,
+      walletOrigin: config.walletOrigin,
+      genesisHash: config.genesisHash,
+    }, liveChain, () => readTeurqDeployment(config));
+  }
+  if (webRoot) {
+    app.register(fastifyStatic, { root: webRoot, wildcard: false, index: false, dotfiles: 'deny' });
+  }
+  app.setNotFoundHandler((req, reply) => {
+    const path = req.url.split('?')[0] ?? '';
+    const isResource = /^\/(?:api|health|\.well-known|assets)(?:\/|$)/.test(path) || /(?:^|\/)\.[^/]|\.[^/]+$/.test(path);
+    if (webRoot && req.method === 'GET' && !isResource && req.headers.accept?.includes('text/html')) {
+      return reply.header('Cache-Control', 'no-cache').sendFile('index.html');
+    }
+    return reply.status(404).send({
+      code: 'TESTNET_ROUTE_UNAVAILABLE',
+      message: 'This route is unavailable in Testnet mode',
+      status: 404,
+      requestId: req.id,
+    });
+  });
+  return app;
+}
+
+export async function buildServer(configOverride?: Partial<AppConfig>): Promise<BuiltServer> {
+  const config: AppConfig = { ...loadConfig(), ...configOverride };
+  if (!config.offlineMode) {
+    throw new Error('Use buildTestnetServer for live Testnet requests');
+  }
+  const ctx = createApiContext(config);
+  const app = createHttpServer();
+  await app.register(cors, { origin: true });
   await registerHealthRoutes(app, ctx);
   await registerEventRoutes(app, ctx);
   await registerOnboardingRoutes(app, ctx);

@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { sha256Hex, TransactionExpiryWindow } from '@clearance/sdk';
+import { ClearanceError, sha256Hex, TransactionExpiryWindow } from '@clearance/sdk';
 import type { ApiContext } from '../context.js';
 
 export async function registerOnboardingRoutes(app: FastifyInstance, ctx: ApiContext): Promise<void> {
@@ -20,6 +20,9 @@ export async function registerOnboardingRoutes(app: FastifyInstance, ctx: ApiCon
   app.post<{ Body: { principalAccount?: string; amountMinor?: number } }>(
     '/api/v1/onboarding/faucet',
     async (req) => {
+      if (!ctx.config.offlineMode || ctx.config.teurqModuleReference) {
+        throw new ClearanceError('LIVE_FAUCET_UNAVAILABLE', 'Use a signed tEURQ contract update for Testnet minting', 503);
+      }
       const account = ctx.getPrincipalOrDefault(req.body?.principalAccount);
       const principal = ctx.store.principals.get(account)!;
       const requested = req.body?.amountMinor ?? 10_000_000_000;

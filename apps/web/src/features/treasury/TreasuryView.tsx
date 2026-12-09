@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Coins, ExternalLink, Pause, Play, Plus, Search } from 'lucide-react';
 import { api, type SpendInstrumentItem } from '@/lib/api';
+import { connectBrowserWallet, signWalletMessage, submitTeurqWalletMint, useConcordiumWallet } from '@/lib/wallet';
 import { formatEurMinor, shortHash } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -33,6 +34,29 @@ export function TreasuryView({
     queryKey: ['principal', principalAccount || 'default', 'treasury-full'],
     queryFn: () => api.treasury(principalAccount || undefined),
   });
+  const wallet = useConcordiumWallet();
+  const queryClient = useQueryClient();
+  const faucet = useQuery({ queryKey: ['teurq-faucet'], queryFn: api.teurqFaucet });
+  const liveFaucet = faucet.data?.enabled === true;
+  const walletAddress = wallet.accountAddress;
+  const chainTeurq = useQuery({
+    queryKey: ['teurq-balance', faucet.data?.contractIndex, walletAddress],
+    queryFn: () => api.teurqBalance(walletAddress!),
+    enabled: liveFaucet && Boolean(walletAddress && faucet.data?.contractIndex),
+  });
+  const contractIndex = faucet.data?.contractIndex;
+  const receiptQuery = useQuery({
+    queryKey: ['teurq-mint-receipt', contractIndex, walletAddress],
+    enabled: liveFaucet && Boolean(contractIndex && walletAddress),
+    queryFn: async () => {
+      const txHash = sessionStorage.getItem(`clearance.teurq.finalized:${contractIndex}:${walletAddress}`);
+      if (!txHash || !walletAddress) return null;
+      const result = await api.teurqMintReceipt(walletAddress, txHash);
+      if (!result.ok) throw new Error(result.data.message ?? 'Could not verify the saved mint receipt.');
+      return result.data;
+    },
+  });
+  const mintReceipt = receiptQuery.data;
 
   const [issueOpen, setIssueOpen] = useState(false);
   const [label, setLabel] = useState('');
@@ -95,9 +119,71 @@ export function TreasuryView({
   }
 
   async function handleTopUpFaucet() {
-    if (!principalAccount) return;
+    if (!faucet.data || busy) return;
     setBusy(true);
     try {
+      if (liveFaucet) {
+        const address = walletAddress ?? (await connectBrowserWallet()).accountAddress;
+        if (!address) throw new Error('Connect your Concordium Testnet wallet in Chrome.');
+        const pendingKey = `clearance.teurq.pending:${faucet.data.contractIndex}:${address}`;
+        let txHash = sessionStorage.getItem(pendingKey);
+        const intentKey = `clearance.teurq.intent:${faucet.data.contractIndex}:${address}`;
+        let intent = JSON.parse(sessionStorage.getItem(intentKey) ?? 'null') as { key: string; operationId?: string; txHash?: string } | null;
+        let sessionToken: string | undefined;
+        if (faucet.data.authenticatedOperations && !txHash) {
+          const challenge = await api.walletChallenge(address);
+          if (!challenge.ok) throw new Error(challenge.data.message || 'Could not start wallet sign-in.');
+          const signature = await signWalletMessage(address, challenge.data.message);
+          const session = await api.walletSession(challenge.data.challengeId, signature);
+          if (!session.ok || session.data.account !== address) throw new Error(session.data.message ?? 'Wallet sign-in failed.');
+          sessionToken = session.data.token;
+          if (!intent) {
+            intent = { key: crypto.randomUUID() };
+            sessionStorage.setItem(intentKey, JSON.stringify(intent));
+          }
+          if (!intent.txHash) {
+            const prepared = await api.createTeurqIntent(sessionToken, intent.key);
+            if (!prepared.ok) throw new Error(prepared.data.message ?? 'Could not prepare the mint.');
+            intent.operationId = prepared.data.operationId;
+            sessionStorage.setItem(intentKey, JSON.stringify(intent));
+            intent.txHash = await submitTeurqWalletMint({ accountAddress: address, ...prepared.data });
+            sessionStorage.setItem(intentKey, JSON.stringify(intent));
+          }
+          txHash = intent.txHash;
+        }
+        if (!txHash) {
+          const prepared = await api.prepareTeurqFaucet(address);
+          txHash = await submitTeurqWalletMint({ accountAddress: address, ...prepared });
+          sessionStorage.setItem(pendingKey, txHash);
+        }
+
+        setNotice({ variant: 'info', text: `Waiting for Testnet finality for ${shortHash(txHash, 10, 8)}.` });
+        for (let attempt = 0; attempt < 10; attempt++) {
+          const receipt = sessionToken && intent?.operationId
+            ? await api.recordTeurqMint(sessionToken, intent.operationId, txHash)
+            : await api.teurqMintReceipt(address, txHash);
+          if (receipt.ok) {
+            sessionStorage.setItem(`clearance.teurq.finalized:${faucet.data.contractIndex}:${address}`, txHash);
+            sessionStorage.removeItem(pendingKey);
+            sessionStorage.removeItem(intentKey);
+            queryClient.setQueryData(['teurq-mint-receipt', faucet.data.contractIndex, address], receipt.data);
+            setNotice({
+              variant: 'success',
+              text: `Minted 1 tEURQ on Concordium Testnet. Wallet fee: ${Number(receipt.data.userGasMicroCcd) / 1_000_000} CCD.`,
+            });
+            await queryClient.invalidateQueries({ queryKey: ['teurq-balance', faucet.data.contractIndex, address] });
+            return;
+          }
+          if (receipt.status !== 409 || ('code' in receipt.data && receipt.data.code !== 'MINT_AWAITING_FINALITY')) {
+            throw new Error(receipt.data.message ?? 'Could not verify the mint receipt.');
+          }
+          await new Promise((resolve) => setTimeout(resolve, 2_000));
+        }
+        setNotice({ variant: 'info', text: 'Transaction submitted. Click Top Up again to resume verification.' });
+        return;
+      }
+
+      if (!principalAccount) return;
       const res = await api.faucetMint(principalAccount, 10_000_000_000);
       if (res.ok) {
         setNotice({
@@ -106,7 +192,11 @@ export function TreasuryView({
         });
         await treasuryQuery.refetch();
         onChanged();
+      } else {
+        throw new Error('Treasury top-up is unavailable.');
       }
+    } catch (error) {
+      setNotice({ variant: 'error', text: error instanceof Error ? error.message : 'Treasury top-up failed.' });
     } finally {
       setBusy(false);
     }
@@ -154,13 +244,15 @@ export function TreasuryView({
             Multi-Currency Clearing Liquidity & Spend Allocations
           </h2>
           <p className="max-w-2xl text-xs text-muted-foreground">
-            Track your institutional EURQ reserve, active CIS-2 tEURQ clearing balance, virtual department budgets, and real-time on-chain Concordium CCD balances.
+            {liveFaucet
+              ? 'The connected wallet’s tEURQ and CCD balances use Concordium Testnet. Reserves, spend instruments, and sweep settings are sandbox data.'
+              : 'Track your institutional EURQ reserve, active CIS-2 tEURQ clearing balance, virtual department budgets, and real-time on-chain Concordium CCD balances.'}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button variant="outline" size="sm" loading={busy} onClick={handleTopUpFaucet}>
+          <Button variant="outline" size="sm" loading={busy} disabled={!faucet.data} onClick={handleTopUpFaucet}>
             <Coins className="h-3.5 w-3.5" aria-hidden="true" />
-            Manual Testnet Top-Up (+€10,000 tEURQ)
+            {liveFaucet ? 'Testnet Top-Up (+1 tEURQ)' : 'Manual Testnet Top-Up (+€10,000 tEURQ)'}
           </Button>
           <Button size="sm" onClick={() => setIssueOpen(true)}>
             <Plus className="h-3.5 w-3.5" aria-hidden="true" />
@@ -172,7 +264,12 @@ export function TreasuryView({
       {notice && (
         <Alert variant={notice.variant}>
           <AlertTitle>Treasury Update</AlertTitle>
-          <AlertDescription>{notice.text}</AlertDescription>
+          <AlertDescription>
+            {notice.text}
+            {mintReceipt && (
+              <> <a className="underline" href={mintReceipt.ccdscanUrl} target="_blank" rel="noreferrer">View receipt {shortHash(mintReceipt.txHash, 10, 8)}</a></>
+            )}
+          </AlertDescription>
         </Alert>
       )}
 
@@ -197,13 +294,19 @@ export function TreasuryView({
           <CardPanel className="space-y-1.5 py-4">
             <div className="flex items-center justify-between text-xs text-muted-foreground">
               <span>Active CIS-2 Clearing Pool</span>
-              <Badge variant="success">Live Escrow Rail</Badge>
+              <Badge variant="success">{liveFaucet ? 'Concordium Testnet' : 'Sandbox Escrow Rail'}</Badge>
             </div>
             <div data-slot="monetary-amount" className="font-serif-editorial text-2xl text-foreground">
-              {formatEurMinor(data?.balances.teurqCis2AvailableMinor ?? 10_000_000_000, 'tEURQ')}
+              {liveFaucet
+                ? chainTeurq.data
+                  ? formatEurMinor(Number(chainTeurq.data.balanceMinor), 'tEURQ')
+                  : walletAddress ? 'Balance unavailable' : 'Connect Testnet wallet'
+                : formatEurMinor(data?.balances.teurqCis2AvailableMinor ?? 10_000_000_000, 'tEURQ')}
             </div>
             <div className="text-[11px] text-muted-foreground">
-              Locked in active SLA escrows: {formatEurMinor(data?.balances.lockedEscrowMinor ?? 0)}
+              {liveFaucet ? 'Connected wallet balance at the latest finalized block' : (
+                <>Locked in active SLA escrows: {formatEurMinor(data?.balances.lockedEscrowMinor ?? 0)}</>
+              )}
             </div>
           </CardPanel>
         </Card>
@@ -402,8 +505,11 @@ export function TreasuryView({
       {/* Treasury Ledger Movements */}
       <Card>
         <CardHeader>
-          <CardTitle>Treasury Ledger Movements</CardTitle>
-          <CardDescription>Chronological record of mints, safe-deposit locks, releases, and SLA timeout refunds</CardDescription>
+          <CardTitle>{liveFaucet ? 'Verified Treasury Mint' : 'Treasury Ledger Movements'}</CardTitle>
+          <CardDescription>
+            {liveFaucet ? 'The latest finalized top-up verified in this view.' :
+              'Chronological record of mints, safe-deposit locks, releases, and SLA timeout refunds'}
+          </CardDescription>
         </CardHeader>
         <Table>
           <TableHeader>
@@ -417,7 +523,21 @@ export function TreasuryView({
             </TableRow>
           </TableHeader>
           <TableBody>
-            {(data?.movements ?? []).map((mov) => (
+            {liveFaucet && mintReceipt && (
+              <TableRow>
+                <TableCell><Badge variant="success">INFLOW</Badge></TableCell>
+                <TableCell>Clearance Testnet faucet</TableCell>
+                <TableCell>CIS-2</TableCell>
+                <TableCell>+1 tEURQ</TableCell>
+                <TableCell>Finalized</TableCell>
+                <TableCell>
+                  <a className="underline" href={mintReceipt.ccdscanUrl} target="_blank" rel="noreferrer">
+                    {shortHash(mintReceipt.txHash, 10, 8)}
+                  </a>
+                </TableCell>
+              </TableRow>
+            )}
+            {(liveFaucet ? [] : data?.movements ?? []).map((mov) => (
               <TableRow key={mov.movementId}>
                 <TableCell>
                   <Badge variant={mov.direction === 'INFLOW' ? 'success' : 'outline'}>

@@ -13,6 +13,7 @@
   "dependencies": {
     "@clearance/sdk": "workspace:*",
     "@fastify/cors": "^10.0.2",
+    "@fastify/static": "^8.3.0",
     "fastify": "^5.2.1",
     "pg": "^8.13.3"
   },

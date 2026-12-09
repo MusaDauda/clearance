@@ -1,9 +1,12 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { buildServer, type BuiltServer } from '../src/server.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ClearanceError, ConcordiumLiveBridge } from '@clearance/sdk';
+import { loadConfig } from '../src/config.js';
+import { buildServer, buildTestnetServer, type BuiltServer } from '../src/server.js';
 
 let running: BuiltServer | null = null;
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   if (running) {
     await running.app.close();
     running = null;
@@ -11,6 +14,103 @@ afterEach(async () => {
 });
 
 describe('Clearance API routes', () => {
+  it.each([undefined, 'invalid'])('fails closed for an unconfigured live faucet (%s)', async (moduleReference) => {
+    const app = buildTestnetServer(loadConfig({
+      CLEARANCE_OFFLINE_MODE: 'false',
+      CIS2_TEURQ_MODULE_REFERENCE: moduleReference,
+    }));
+    try {
+      const response = await app.inject('/api/v1/chain/teurq/faucet');
+      expect(response.statusCode).toBe(503);
+      expect(response.json().code).toBe('TEURQ_DEPLOYMENT_UNCONFIGURED');
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('preserves unknown transaction and node outage semantics over HTTP', async () => {
+    const app = buildTestnetServer(loadConfig({ CLEARANCE_OFFLINE_MODE: 'false' }));
+    const lookup = vi.spyOn(ConcordiumLiveBridge.prototype, 'lookupTransaction');
+    lookup.mockResolvedValue({
+      foundOnChain: false,
+      txHash: 'aa'.repeat(32),
+      status: 'not_found',
+      executionOutcome: null,
+      rejectReason: null,
+      transactionType: null,
+      failedTransactionType: null,
+      sender: null,
+      target: null,
+      entrypoint: null,
+      tokenEvents: [],
+      blockHashes: [],
+      costMicroCcd: null,
+      summary: 'Not found on the queried Concordium node',
+      ccdscanUrl: 'https://testnet.ccdscan.io/',
+    });
+
+    const unknown = await app.inject({ url: `/api/v1/chain/tx/${'aa'.repeat(32)}` });
+    expect(unknown.statusCode).toBe(200);
+    expect(unknown.json()).toMatchObject({ status: 'not_found', executionOutcome: null });
+
+    lookup.mockRejectedValue(new ClearanceError(
+      'TESTNET_NODE_UNAVAILABLE',
+      'Could not query transaction status from Concordium Testnet',
+      503,
+    ));
+    const unavailable = await app.inject({ url: `/api/v1/chain/tx/${'bb'.repeat(32)}` });
+    expect(unavailable.statusCode).toBe(503);
+    expect(unavailable.json().code).toBe('TESTNET_NODE_UNAVAILABLE');
+    await app.close();
+  });
+
+  it('blocks simulator mint aliases when a token deployment is configured in the sandbox console', async () => {
+    running = await buildServer({ offlineMode: true, teurqModuleReference: '11'.repeat(32) });
+    const { app, ctx } = running;
+    const principal = ctx.store.principals.get(ctx.getPrincipalOrDefault())!;
+    const openingBalance = principal.teurqBalanceMinor;
+
+    for (const url of ['/api/v1/onboarding/faucet', '/api/v1/escrow/faucet-mint']) {
+      const response = await app.inject({
+        method: 'POST',
+        url,
+        payload: { principalAccount: principal.principalAccount, amountMinor: 1_000_000 },
+      });
+      expect(response.statusCode).toBe(503);
+      expect(response.json().code).toBe('LIVE_FAUCET_UNAVAILABLE');
+    }
+    expect(principal.teurqBalanceMinor).toBe(openingBalance);
+
+  });
+
+  it('boots independently of the simulator and exposes no sandbox routes or generic signing in Testnet mode', async () => {
+    const config = loadConfig({ CLEARANCE_OFFLINE_MODE: 'false' });
+    await expect(buildServer(config)).rejects.toThrow('buildTestnetServer');
+    const app = buildTestnetServer(config);
+    try {
+      const live = await app.inject({ url: '/health/live' });
+      expect(live.json().mode).toBe('testnet');
+      const ready = await app.inject({ url: '/health/ready' });
+      expect(ready.statusCode).toBe(503);
+      for (const url of ['/api/v1/telemetry', '/api/v1/treasury', '/api/v1/swarm/topology']) {
+        expect((await app.inject({ url })).json().code).toBe('TESTNET_ROUTE_UNAVAILABLE');
+      }
+      for (const url of [
+        '/api/v1/onboarding/faucet', '/api/v1/escrow/faucet-mint', '/api/v1/x402/checkout',
+        '/api/v1/chain/broadcast', '/api/v1/chain/prepare-tx', '/api/v1/chain/record-wallet-tx',
+      ]) {
+        const response = await app.inject({ method: 'POST', url, payload: {} });
+        expect(response.statusCode).toBe(404);
+        expect(response.json().code).toBe('TESTNET_ROUTE_UNAVAILABLE');
+      }
+      const balance = await app.inject({ url: '/api/v1/chain/teurq/example' });
+      expect(balance.statusCode).toBe(503);
+      expect(balance.json().code).toBe('TEURQ_DEPLOYMENT_UNCONFIGURED');
+    } finally {
+      await app.close();
+    }
+  });
+
   it('serves health, telemetry, and signed /.well-known/concordium-domain.json', async () => {
     running = await buildServer();
     const { app } = running;

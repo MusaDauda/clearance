@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: clearance-testnet
+    runtime: node
+    plan: free
+    buildCommand: npx --yes pnpm@11.8.0 install --frozen-lockfile && npx --yes pnpm@11.8.0 -r --workspace-concurrency=1 build
+    startCommand: node apps/api/dist/index.js
+    healthCheckPath: /health/live
+    envVars:
+      - key: NODE_VERSION
+        value: 24.11.1
+      - key: API_HOST
+        value: 0.0.0.0
+      - key: CLEARANCE_OFFLINE_MODE
+        value: 'false'
+      - key: CLEARANCE_NETWORK
+        value: testnet
+      - key: CLEARANCE_WEB_ROOT
+        value: apps/web/dist
+      - key: CIS2_TEURQ_CONTRACT_INDEX
+        value: '13358'
+      - key: CIS2_TEURQ_MODULE_REFERENCE
+        value: 1237b06c22fbf1dd7f20531cb7791f1f995ad8be7165d67f2df151d1e50b9bde
