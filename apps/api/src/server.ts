@@ -22,6 +22,7 @@ import { registerMerchantRoutes } from './routes/merchants.js';
 import { registerDeveloperRoutes } from './routes/developers.js';
 import { registerCompanyRoutes } from './routes/company.js';
 import { readTeurqDeployment, registerChainReadRoutes, registerChainRoutes } from './routes/chain.js';
+import { registerLiveHostedAgentRoutes } from './routes/live-hosted-agents.js';
 import { registerLiveWalletRoutes } from './routes/live-wallet.js';
 import { createOperatorRefundRelayer } from './workers/operator-refund-relayer.js';
 
@@ -82,6 +83,24 @@ export function buildTestnetServer(config: AppConfig, webRoot?: string): Fastify
     }
   });
   registerChainReadRoutes(app, { config, liveChain });
+  registerLiveHostedAgentRoutes(app, liveChain, {
+    databaseUrl: config.databaseUrl,
+    operatorAccount: config.operatorAccount,
+    operatorSigningKeyHex: config.operatorSigningKeyHex,
+    sellerAccount: config.sellerAccount,
+    sellerSigningKeyHex: config.sellerSigningKeyHex,
+    dossierSigningKeyPem: config.dossierSigningKeyPem,
+    maxRunsPerHour: config.hostedAgentMaxRunsPerHour,
+    contracts: {
+      swarm: config.contracts.swarmRegistry,
+      swarmModuleReference: config.swarmModuleReference,
+      escrow: config.contracts.escrow,
+      escrowModuleReference: config.escrowModuleReference,
+      teurq: config.contracts.cis2Teurq,
+      cis8004: config.contracts.cis8004,
+    },
+    tokenDeployment: () => readTeurqDeployment(config),
+  });
   if (config.databaseUrl && config.walletOrigin) {
     if (new URL(config.walletOrigin).origin !== config.walletOrigin) {
       throw new Error('CLEARANCE_WALLET_ORIGIN must be an exact origin without a path or trailing slash');

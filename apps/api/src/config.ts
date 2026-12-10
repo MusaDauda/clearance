@@ -12,10 +12,14 @@ export interface AppConfig {
   readonly teurqModuleReference?: string;
   readonly cis8ModuleReference?: string;
   readonly cis8004ModuleReference?: string;
+  readonly swarmModuleReference?: string;
   readonly escrowModuleReference?: string;
   readonly dossierSigningKeyPem?: string;
   readonly operatorAccount?: string;
   readonly operatorSigningKeyHex?: string;
+  readonly sellerAccount?: string;
+  readonly sellerSigningKeyHex?: string;
+  readonly hostedAgentMaxRunsPerHour: number;
   readonly agentRegistryMcpUrl: string;
   readonly web3IdVerifierUrl: string;
   readonly contracts: {
@@ -51,10 +55,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     teurqModuleReference: env.CIS2_TEURQ_MODULE_REFERENCE?.trim().toLowerCase(),
     cis8ModuleReference: env.CIS8_MODULE_REFERENCE?.trim().toLowerCase(),
     cis8004ModuleReference: env.CIS8004_MODULE_REFERENCE?.trim().toLowerCase(),
+    swarmModuleReference:
+      env.SWARM_REGISTRY_MODULE_REFERENCE?.trim().toLowerCase() ||
+      'c0a25cbb02838048161f3515490af017f903942926ac759f870f70310028e3ea',
     escrowModuleReference: env.ESCROW_MODULE_REFERENCE?.trim().toLowerCase(),
     dossierSigningKeyPem: env.CLEARANCE_DOSSIER_SIGNING_KEY_PEM?.replace(/\\n/g, '\n').trim() || undefined,
     operatorAccount: env.CLEARANCE_OPERATOR_ACCOUNT?.trim() || undefined,
     operatorSigningKeyHex: env.CLEARANCE_OPERATOR_SIGNING_KEY_HEX?.trim() || undefined,
+    sellerAccount: env.CLEARANCE_SELLER_ACCOUNT?.trim() || undefined,
+    sellerSigningKeyHex: env.CLEARANCE_SELLER_SIGNING_KEY_HEX?.trim() || undefined,
+    hostedAgentMaxRunsPerHour: Number(env.CLEARANCE_HOSTED_MAX_RUNS_PER_HOUR ?? '20'),
     agentRegistryMcpUrl:
       env.AGENT_REGISTRY_MCP_URL ?? 'https://agent-registry-mcp.concordium.com',
     web3IdVerifierUrl:

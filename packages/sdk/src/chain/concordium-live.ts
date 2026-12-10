@@ -5,13 +5,16 @@ import {
   CIS2Contract,
   ContractAddress,
   ContractEvent,
+  ContractName,
   DataBlob,
   Energy,
+  EntrypointName,
   deserializeCIS2Event,
   ModuleReference,
   Parameter,
   ReceiveName,
   SequenceNumber,
+  serializeUpdateContractParameters,
   Transaction,
   TransactionExpiry,
   TransactionHash,
@@ -1040,5 +1043,95 @@ export class ConcordiumLiveBridge {
     }
 
     throw new ClearanceError('ESCROW_AWAITING_FINALITY', 'Timeout refund did not finalize before poll deadline', 409);
+  }
+
+  async submitPinnedContractUpdate(params: {
+    contractIndex: bigint;
+    moduleReference: string;
+    contractName: 'clearance_swarm_registry' | 'clearance_escrow';
+    entrypoint: 'approve_high_value_order' | 'lock_escrow' | 'commit_delivery' | 'reveal_delivery' | 'claim_timeout_refund';
+    senderAccount: string;
+    senderSigningKeyHex: string;
+    payload: Record<string, unknown>;
+    energyLimit?: bigint;
+  }): Promise<{
+    txHash: string;
+    blockHash: string;
+    blockTime: string;
+    feeMicroCcd: string;
+    parameterHex: string;
+    ccdscanUrl: string;
+  }> {
+    const cleanKey = params.senderSigningKeyHex.trim().replace(/^0x/i, '');
+    if (!/^[0-9a-fA-F]{64}$/.test(cleanKey)) {
+      throw new ClearanceError('INVALID_SIGNER_KEY', 'Signer key must be 64 hex characters', 400);
+    }
+    const sender = AccountAddress.fromBase58(params.senderAccount);
+    const signer = buildBasicAccountSigner(cleanKey);
+    const client = this.createClient();
+    const { lastFinalizedBlock } = await client.getConsensusStatus();
+    const contract = ContractAddress.create(params.contractIndex, 0n);
+    const modRef = ModuleReference.fromHexString(params.moduleReference);
+    const [instance, schema, { blockSlotTime }] = await Promise.all([
+      client.getInstanceInfo(contract, lastFinalizedBlock),
+      client.getEmbeddedSchema(modRef, lastFinalizedBlock),
+      client.getBlockInfo(lastFinalizedBlock),
+    ]);
+    if (instance.sourceModule.toString() !== modRef.toString() || schema?.type !== 'versioned') {
+      throw new ClearanceError('WRONG_CONTRACT_DEPLOYMENT', 'Contract instance does not match pinned Testnet module', 503);
+    }
+
+    const receiveName = ReceiveName.fromString(`${params.contractName}.${params.entrypoint}`);
+    const parameter = serializeUpdateContractParameters(
+      ContractName.fromString(params.contractName),
+      EntrypointName.fromString(params.entrypoint),
+      params.payload,
+      schema.buffer,
+    );
+    const sim = await client.invokeContract({ contract, invoker: sender, method: receiveName, parameter }, lastFinalizedBlock);
+    if (sim.tag !== 'success') {
+      const detail = sim.reason?.tag === RejectReasonTag.RejectedReceive ? `code ${sim.reason.rejectReason}` : sim.reason?.tag ?? 'rejected';
+      throw new ClearanceError('CONTRACT_PREFLIGHT_REJECTED', `Testnet preflight rejected ${receiveName.toString()} (${detail})`, 422);
+    }
+
+    const { nonce } = await client.getNextAccountNonce(sender);
+    const expiry = TransactionExpiry.fromDate(new Date(Math.max(Date.now(), blockSlotTime.getTime()) + 30_000));
+    const signable = Transaction.updateContract(
+      {
+        amount: CcdAmount.zero(),
+        address: contract,
+        receiveName,
+        message: parameter,
+      },
+      Energy.create(params.energyLimit ?? 15_000n),
+    )
+      .addMetadata({ sender, nonce, expiry })
+      .build();
+
+    const finalized = await Transaction.signAndFinalize(signable, signer);
+    const txHashObj = await client.sendTransaction(finalized);
+    const txHash = txHashObj.toString();
+
+    const deadline = Date.now() + 50_000;
+    while (Date.now() < deadline) {
+      const status = await client.getBlockItemStatus(txHashObj);
+      if (status.status === 'finalized') {
+        const { summary, blockHash } = status.outcome;
+        if (summary?.type !== TransactionSummaryType.AccountTransaction || summary.transactionType !== TransactionKindString.Update) {
+          throw new ClearanceError('CONTRACT_EXECUTION_FAILED', `Transaction ${txHash} finalized without successful update`, 422);
+        }
+        const block = await client.getBlockInfo(blockHash);
+        return {
+          txHash,
+          blockHash: blockHash.toString(),
+          blockTime: block.blockSlotTime.toISOString(),
+          feeMicroCcd: summary.cost.toString(),
+          parameterHex: Parameter.toHexString(parameter),
+          ccdscanUrl: `${this.ccdscanBaseUrl}/?dcount=1&dentity=transaction&dhash=${txHash}`,
+        };
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    }
+    throw new ClearanceError('ESCROW_AWAITING_FINALITY', `Transaction ${txHash} did not finalize before poll deadline`, 409);
   }
 }
