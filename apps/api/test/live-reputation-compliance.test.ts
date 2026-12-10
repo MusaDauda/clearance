@@ -1,8 +1,9 @@
-import { randomUUID } from 'node:crypto';
+import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import Fastify from 'fastify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ClearanceError, type ConcordiumLiveBridge } from '@clearance/sdk';
 import type { LiveEscrowOrderRecord, LiveEscrowOrderStore } from '../src/db/live-escrow-orders.js';
+import type { LivePortalStore } from '../src/db/live-portal.js';
 import type { LiveReputationReviewRecord, LiveReputationStore } from '../src/db/live-reputation.js';
 import { registerLiveReputationAndComplianceRoutes } from '../src/routes/live-reputation-compliance.js';
 
@@ -128,14 +129,25 @@ describe('live reputation and compliance routes', () => {
         foundOnChain: true,
         status: 'finalized',
         executionOutcome: 'success',
+        sender: principal,
+        target: '<13379, 0>',
+        entrypoint: 'clearance_reputation.submit_verified_feedback',
         blockHashes: ['aa'.repeat(32)],
       }),
     } as unknown as ConcordiumLiveBridge;
 
+    const { privateKey } = generateKeyPairSync('ed25519');
+    const dossierSigningKeyPem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+    const portalStore = {
+      async getOrInitOrg() {
+        return { corporate_lei: '529900T8BM49AURSDO55' };
+      },
+    } as unknown as LivePortalStore;
+
     registerLiveReputationAndComplianceRoutes(app, reputationStore, escrowOrders, liveChain, async () => principal, {
       reputation: 13379n,
       cis8004: 12802n,
-    });
+    }, { dossierSigningKeyPem, portalStore });
 
     // Unsettled order rejected
     const unsettled = await app.inject({

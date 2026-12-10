@@ -70,8 +70,13 @@ export function registerLiveEscrowRoutes(
         typeof body?.parameterHex !== 'string' || !hexBytes.test(body.parameterHex)) {
       throw new ClearanceError('INVALID_WALLET_RECEIPT', 'Expected txHash and parameterHex for the escrow transition', 400);
     }
-    if (phase === 'commit' && (typeof body.committedPayloadSha256 !== 'string' || !hexHash.test(body.committedPayloadSha256))) {
-      throw new ClearanceError('INVALID_WALLET_RECEIPT', 'Expected committedPayloadSha256 for delivery commit', 400);
+    if (phase === 'commit') {
+      if (typeof body.committedPayloadSha256 !== 'string' || !hexHash.test(body.committedPayloadSha256)) {
+        throw new ClearanceError('INVALID_WALLET_RECEIPT', 'Expected committedPayloadSha256 for delivery commit', 400);
+      }
+      if (body.parameterHex.length < 80 || body.parameterHex.slice(16, 80).toLowerCase() !== body.committedPayloadSha256.toLowerCase()) {
+        throw new ClearanceError('ESCROW_RECEIPT_MISMATCH', 'committedPayloadSha256 does not match the commit parameter digest', 422);
+      }
     }
     if (phase === 'refund' && body.sender !== undefined && typeof body.sender !== 'string') {
       throw new ClearanceError('INVALID_WALLET_RECEIPT', 'Expected a string sender address', 400);

@@ -13,6 +13,9 @@ export interface AppConfig {
   readonly cis8ModuleReference?: string;
   readonly cis8004ModuleReference?: string;
   readonly escrowModuleReference?: string;
+  readonly dossierSigningKeyPem?: string;
+  readonly operatorAccount?: string;
+  readonly operatorSigningKeyHex?: string;
   readonly agentRegistryMcpUrl: string;
   readonly web3IdVerifierUrl: string;
   readonly contracts: {
@@ -49,6 +52,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     cis8ModuleReference: env.CIS8_MODULE_REFERENCE?.trim().toLowerCase(),
     cis8004ModuleReference: env.CIS8004_MODULE_REFERENCE?.trim().toLowerCase(),
     escrowModuleReference: env.ESCROW_MODULE_REFERENCE?.trim().toLowerCase(),
+    dossierSigningKeyPem: env.CLEARANCE_DOSSIER_SIGNING_KEY_PEM?.replace(/\\n/g, '\n').trim() || undefined,
+    operatorAccount: env.CLEARANCE_OPERATOR_ACCOUNT?.trim() || undefined,
+    operatorSigningKeyHex: env.CLEARANCE_OPERATOR_SIGNING_KEY_HEX?.trim() || undefined,
     agentRegistryMcpUrl:
       env.AGENT_REGISTRY_MCP_URL ?? 'https://agent-registry-mcp.concordium.com',
     web3IdVerifierUrl:

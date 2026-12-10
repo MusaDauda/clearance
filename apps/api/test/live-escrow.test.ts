@@ -328,12 +328,24 @@ describe('live escrow lock routes', () => {
     expect(listRes.json().orders).toHaveLength(1);
     expect(listRes.json().orders[0].state).toBe('locked');
 
+    const badCommit = await app.inject({
+      method: 'POST',
+      url: '/api/v1/wallet/escrow-locks/101/commit',
+      payload: {
+        txHash: '66'.repeat(32),
+        parameterHex: '6500000000000000' + '88'.repeat(32),
+        committedPayloadSha256: '77'.repeat(32),
+      },
+    });
+    expect(badCommit.statusCode).toBe(422);
+    expect(badCommit.json().code).toBe('ESCROW_RECEIPT_MISMATCH');
+
     const commitRes = await app.inject({
       method: 'POST',
       url: '/api/v1/wallet/escrow-locks/101/commit',
       payload: {
         txHash: '66'.repeat(32),
-        parameterHex: '6500000000000000',
+        parameterHex: '6500000000000000' + '77'.repeat(32),
         committedPayloadSha256: '77'.repeat(32),
       },
     });

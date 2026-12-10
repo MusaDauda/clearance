@@ -1,27 +1,26 @@
-import { generateKeyPairSync, randomUUID } from 'node:crypto';
+import { createPrivateKey, createPublicKey, randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import {
   ClearanceError,
   DossierExporter,
   REGULATORY_CITATIONS,
-  sha256Hex,
   verifySignedDossier,
   type Article12Dossier,
   type ConcordiumLiveBridge,
   type SignedArticle12Dossier,
 } from '@clearance/sdk';
 import type { LiveEscrowOrderStore } from '../db/live-escrow-orders.js';
+import type { LivePortalStore } from '../db/live-portal.js';
 import type { LiveReputationStore } from '../db/live-reputation.js';
 
 const uint64Pattern = /^(?:0|[1-9][0-9]{0,19})$/;
 const hex64Pattern = /^[0-9a-f]{64}$/;
 
-function createDossierExporter(): DossierExporter {
-  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
-  const privatePem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
-  const spkiDer = publicKey.export({ type: 'spki', format: 'der' });
+function createDossierExporterFromPem(privateKeyPem: string): DossierExporter {
+  const privateKey = createPrivateKey(privateKeyPem);
+  const spkiDer = createPublicKey(privateKey).export({ type: 'spki', format: 'der' });
   const rawPubHex = spkiDer.subarray(spkiDer.length - 32).toString('hex');
-  return new DossierExporter(privatePem, rawPubHex);
+  return new DossierExporter(privateKeyPem, rawPubHex);
 }
 
 export function registerLiveReputationAndComplianceRoutes(
@@ -31,8 +30,9 @@ export function registerLiveReputationAndComplianceRoutes(
   liveChain: ConcordiumLiveBridge,
   authenticatedAccount: (req: FastifyRequest) => Promise<string>,
   contracts: { reputation: bigint; cis8004: bigint },
+  options?: { dossierSigningKeyPem?: string; portalStore?: LivePortalStore },
 ) {
-  const exporter = createDossierExporter();
+  const exporter = options?.dossierSigningKeyPem ? createDossierExporterFromPem(options.dossierSigningKeyPem) : null;
 
   app.get('/api/v1/reputation', async (req, reply) => {
     const account = await authenticatedAccount(req);
@@ -148,8 +148,16 @@ export function registerLiveReputationAndComplianceRoutes(
     }
 
     const tx = await liveChain.lookupTransaction(txHash);
-    if (!tx.foundOnChain || tx.status !== 'finalized' || tx.executionOutcome !== 'success' || !tx.blockHashes[0]) {
-      throw new ClearanceError('FEEDBACK_TX_NOT_FINALIZED', 'Feedback transaction is not finalized on Concordium Testnet', 409);
+    const expectedTarget = contracts.reputation > 0n ? `<${contracts.reputation}, 0>` : null;
+    if (!tx.foundOnChain || tx.status !== 'finalized' || tx.executionOutcome !== 'success' ||
+        !tx.blockHashes[0] || tx.sender !== account ||
+        tx.entrypoint !== 'clearance_reputation.submit_verified_feedback' ||
+        (expectedTarget && tx.target !== expectedTarget)) {
+      throw new ClearanceError(
+        'FEEDBACK_TX_NOT_FINALIZED',
+        'Feedback transaction is not a finalized submit_verified_feedback call on the pinned reputation contract',
+        409,
+      );
     }
 
     const saved = await reputationStore.recordReview(account, {
@@ -174,9 +182,13 @@ export function registerLiveReputationAndComplianceRoutes(
 
   app.post('/api/v1/compliance/export', async (req, reply) => {
     const account = await authenticatedAccount(req);
-    const [orders, reviews] = await Promise.all([
+    if (!exporter) {
+      throw new ClearanceError('DOSSIER_SIGNER_UNCONFIGURED', 'Compliance dossier signing key is not configured', 503);
+    }
+    const [orders, reviews, org] = await Promise.all([
       escrowOrders ? escrowOrders.listByPrincipal(account) : Promise.resolve([]),
       reputationStore.listReviews(account),
+      options?.portalStore ? options.portalStore.getOrInitOrg(account) : Promise.resolve(null),
     ]);
 
     const settledOrders = orders.filter((o) => o.state === 'released' || o.state === 'refunded');
@@ -193,8 +205,8 @@ export function registerLiveReputationAndComplianceRoutes(
         principalBadgeId: `${contracts.cis8004}:0`,
         principalDid: `did:ccd:testnet:acc:${account}`,
         ownerAccount: account,
-        corporateLeiCode: 'TESTNET-UNVERIFIED',
-        leiCredentialHash: sha256Hex(`testnet:principal:${account}`),
+        corporateLeiCode: org?.corporate_lei || 'UNREGISTERED',
+        leiCredentialHash: 'UNAVAILABLE',
         cis8004ContractIndex: `${contracts.cis8004},0`,
       },
       delegationTimeline: [],
@@ -207,8 +219,8 @@ export function registerLiveReputationAndComplianceRoutes(
           escrowReceiptId: Number(order.order_id),
           settlementRail: 'cis2_teurq_escrow',
           amountMinor: Number(order.amount_minor),
-          expectedSchemaHash: order.committed_payload_sha256 ?? sha256Hex(`order:${order.order_id}`),
-          revealedPayloadSha256: order.committed_payload_sha256 ?? order.lock_tx_hash,
+          expectedSchemaHash: order.committed_payload_sha256 ?? 'UNAVAILABLE',
+          revealedPayloadSha256: order.committed_payload_sha256 ?? 'UNAVAILABLE',
           outcome: order.state === 'released' ? 'RELEASED' : 'REFUNDED_TIMEOUT',
           settlementTxHash: order.settlement_tx_hash ?? order.lock_tx_hash,
           ...(rev ? { identityNullifierHex: rev.identity_nullifier_hex } : {}),
@@ -223,7 +235,7 @@ export function registerLiveReputationAndComplianceRoutes(
         ],
         subjectOwnerAccount: account,
         subjectDid: `did:ccd:testnet:acc:${account}`,
-        credentialRegistrationId: sha256Hex(`cred:${account}`),
+        credentialRegistrationId: 'UNAVAILABLE',
         identityProviderIndex: 0,
         requiredCourtOrderJurisdictions: 2,
         anonymityRevokerQuorum:

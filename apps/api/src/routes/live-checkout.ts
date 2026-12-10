@@ -18,7 +18,7 @@ export function registerLiveCheckoutRoutes(
   store: LiveCheckoutStore,
   liveChain: ConcordiumLiveBridge,
   authenticatedAccount: (req: FastifyRequest) => Promise<string>,
-  contracts: { escrow: bigint; teurq: bigint; cis8004: bigint },
+  contracts: { escrow: bigint; teurq: bigint; cis8004: bigint; swarm?: bigint },
 ) {
   app.get('/api/v1/policies', async (req, reply) => {
     const account = await authenticatedAccount(req);
@@ -300,7 +300,18 @@ export function registerLiveCheckoutRoutes(
       throw new ClearanceError('INVALID_DECISION', 'Decision must be approved or rejected', 400);
     }
     const approvalTxHash = req.body?.approvalTxHash;
-    if (approvalTxHash !== undefined && !hex64Pattern.test(approvalTxHash)) {
+    if (decision === 'approved') {
+      if (typeof approvalTxHash !== 'string' || !hex64Pattern.test(approvalTxHash)) {
+        throw new ClearanceError('APPROVAL_TX_REQUIRED', 'Approving an order requires a 64-hex Concordium approval transaction hash', 400);
+      }
+      const tx = await liveChain.lookupTransaction(approvalTxHash);
+      const expectedTarget = contracts.swarm && contracts.swarm > 0n ? `<${contracts.swarm}, 0>` : null;
+      if (!tx.foundOnChain || tx.status !== 'finalized' || tx.executionOutcome !== 'success' ||
+          tx.sender !== account || tx.entrypoint !== 'clearance_swarm_registry.approve_high_value_order' ||
+          (expectedTarget && tx.target !== expectedTarget)) {
+        throw new ClearanceError('APPROVAL_TX_INVALID', 'Approval transaction is not a finalized approve_high_value_order call by this wallet', 409);
+      }
+    } else if (approvalTxHash !== undefined && !hex64Pattern.test(approvalTxHash)) {
       throw new ClearanceError('INVALID_APPROVAL_TX', 'Expected 64-hex approval transaction hash', 400);
     }
     const challenge = await store.getChallenge(account, req.params.orderId);

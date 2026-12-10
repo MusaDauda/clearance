@@ -126,11 +126,20 @@ describe('live x402 checkout and policy routes', () => {
         lastFinalizedBlock: 'aa'.repeat(32),
         lastFinalizedBlockHeight: 123456,
       }),
+      lookupTransaction: vi.fn().mockResolvedValue({
+        foundOnChain: true,
+        status: 'finalized',
+        executionOutcome: 'success',
+        sender: principal,
+        target: '<13377, 0>',
+        entrypoint: 'clearance_swarm_registry.approve_high_value_order',
+      }),
     } as unknown as ConcordiumLiveBridge;
     registerLiveCheckoutRoutes(app, store as unknown as LiveCheckoutStore, liveChain, async () => principal, {
       escrow: 13378n,
       teurq: 13358n,
       cis8004: 12802n,
+      swarm: 13377n,
     });
     return { app, store };
   }
