@@ -5,9 +5,11 @@ import { ClearanceError, type ConcordiumLiveBridge, type TestnetRegistryDeployme
 import { LiveCheckoutStore } from '../db/live-checkout.js';
 import { LiveEscrowOrderStore } from '../db/live-escrow-orders.js';
 import { LiveOperationStore } from '../db/live-operations.js';
+import { LivePortalStore } from '../db/live-portal.js';
 import { LiveReputationStore } from '../db/live-reputation.js';
 import { LiveTreasuryStore } from '../db/live-treasury.js';
 import { registerLiveCheckoutRoutes } from './live-checkout.js';
+import { registerLivePortalRoutes } from './live-portal.js';
 import { registerLiveRegistryRoutes } from './live-registry.js';
 import { registerLiveEscrowRoutes } from './live-escrow.js';
 import { registerLiveReputationAndComplianceRoutes } from './live-reputation-compliance.js';
@@ -41,13 +43,14 @@ export function registerLiveWalletRoutes(
   const pool = new Pool({ connectionString: config.databaseUrl, max: 5, connectionTimeoutMillis: 2000 });
   const operations = new LiveOperationStore(config.databaseUrl);
   const checkoutStore = new LiveCheckoutStore(config.databaseUrl);
+  const portalStore = new LivePortalStore(config.databaseUrl);
   const reputationStore = new LiveReputationStore(config.databaseUrl);
   const treasuryStore = new LiveTreasuryStore(config.databaseUrl);
   const escrowOrders = escrowDeployment ? new LiveEscrowOrderStore(config.databaseUrl) : null;
   let slaWatcher: LiveSlaWatcher | null = null;
   app.addHook('onClose', async () => {
     await slaWatcher?.stop();
-    await Promise.all([pool.end(), operations.close(), checkoutStore.close(), reputationStore.close(), treasuryStore.close(), escrowOrders?.close()]);
+    await Promise.all([pool.end(), operations.close(), checkoutStore.close(), portalStore.close(), reputationStore.close(), treasuryStore.close(), escrowOrders?.close()]);
   });
 
   function checkOrigin(req: FastifyRequest) {
@@ -85,6 +88,22 @@ export function registerLiveWalletRoutes(
   registerLiveReputationAndComplianceRoutes(app, reputationStore, escrowOrders, chain, authenticatedAccount, {
     reputation: reputationIndex,
     cis8004: registryDeployment?.cis8004.index ?? 0n,
+  });
+  registerLivePortalRoutes(app, portalStore, chain, authenticatedAccount, {
+    pingDatabase: async () => {
+      await pool.query('SELECT 1');
+    },
+    signers: {
+      refundRelayer: Boolean(slaRefundRelayer?.submitRefund),
+      dossierSigner: false,
+    },
+    contracts: {
+      teurq: teurqIndex ? `${teurqIndex},0` : null,
+      escrow: escrowDeployment ? `${escrowDeployment.index},0` : null,
+      cis8: registryDeployment ? `${registryDeployment.cis8.index},0` : null,
+      cis8004: registryDeployment ? `${registryDeployment.cis8004.index},0` : null,
+      reputation: reputationIndex ? `${reputationIndex},0` : null,
+    },
   });
   if (escrowDeployment && escrowOrders) {
     const token = tokenDeployment();
