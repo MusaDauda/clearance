@@ -214,7 +214,7 @@ function ClearanceApplication() {
     if (telemetryQuery.data) return telemetryQuery.data;
     if (!isTestnetPilot || !ho) return undefined;
     const buyerTeurq = Number(ho.balances.buyerTeurqMinor ?? '0');
-    const buyerCcd = ho.balances.buyerCcdMicro ? Number(ho.balances.buyerCcdMicro) / 1_000_000 : 0;
+    const sponsorCcd = Number(ho.balances.sponsorCcdMicro ?? '0') / 1_000_000;
     const settledRunsMinor = ho.runs
       .filter((r) => r.state === 'released')
       .reduce((s, r) => s + Number(r.amountMinor || '0'), 0);
@@ -272,9 +272,9 @@ function ClearanceApplication() {
       maxSubAgents: 16,
       pendingApprovals: pendingCount,
       sponsorTank: {
-        sponsorAccount: ho.buyerAccount,
-        remainingCcd: buyerCcd,
-        capacityCcd: buyerCcd,
+        sponsorAccount: ho.sponsorAccount ?? 'Unconfigured',
+        remainingCcd: sponsorCcd,
+        capacityCcd: sponsorCcd,
         maxTxPerHour: 20,
         maxExpirySeconds: 30,
       },
@@ -535,11 +535,12 @@ function ClearanceApplication() {
       spentTodayMinor: ho.runs
         .filter((r) => r.agentAlias === a.alias && r.state === 'released')
         .reduce((s, r) => s + Number(r.amountMinor || '0'), 0),
-      allowedCategories: 15,
+      allowedCategories: a.policyTxHash ? 1 : 15,
       categories: ['Telemetry API', 'Market Data'],
       status: a.revoked ? 'Revoked' : 'Active',
       swarmEpoch: 1,
-      expiresAtIso: new Date(Date.now() + 86_400_000 * 30).toISOString(),
+      expiresAtIso: a.expiresAt ?? new Date(Date.now() + 86_400_000 * 30).toISOString(),
+      policyTxHash: a.policyTxHash,
       revocationReason: a.revokedReason ?? undefined,
     }));
   }, [isTestnetPilot, ho]);
@@ -665,7 +666,7 @@ function ClearanceApplication() {
     }
     for (const r of ho.runs) {
       const id = Number(r.orderId || 0);
-      if (!id || seen.has(id) || (!r.details.lockTxHash && r.state !== 'released' && r.state !== 'refunded')) {
+      if (!id || seen.has(id) || ((!r.details.lockTxHash || r.details.phase === 'locking') && r.state !== 'released' && r.state !== 'refunded')) {
         continue;
       }
       seen.add(id);

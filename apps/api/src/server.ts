@@ -87,6 +87,7 @@ export function buildTestnetServer(config: AppConfig, webRoot?: string): Fastify
     databaseUrl: config.databaseUrl,
     walletOrigin: config.walletOrigin,
     genesisHash: config.genesisHash,
+    sponsor: config.sponsor,
     operatorAccount: config.operatorAccount,
     operatorSigningKeyHex: config.operatorSigningKeyHex,
     sellerAccount: config.sellerAccount,

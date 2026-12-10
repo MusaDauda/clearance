@@ -57,7 +57,7 @@ export function GatewayView({
   const [regPriceEur, setRegPriceEur] = useState('30');
   const [regBusy, setRegBusy] = useState(false);
 
-  const [orderDomain, setOrderDomain] = useState('bloomberg-feed.io');
+  const [orderDomain, setOrderDomain] = useState(testnetPilot ? 'clearance.cv' : 'bloomberg-feed.io');
   const [orderEur, setOrderEur] = useState('42.50');
   const [orderBusy, setOrderBusy] = useState(false);
   const [orderNotice, setOrderNotice] = useState<{
@@ -65,7 +65,7 @@ export function GatewayView({
     text: string;
   } | null>(null);
 
-  const [verifyHost, setVerifyHost] = useState('bloomberg-feed.io');
+  const [verifyHost, setVerifyHost] = useState(testnetPilot ? 'clearance.cv' : 'bloomberg-feed.io');
   const [verifyBusy, setVerifyBusy] = useState(false);
   const [verifyRes, setVerifyRes] = useState<ManifestValidationResult | null>(null);
 
@@ -78,7 +78,7 @@ export function GatewayView({
       const amountMinor = Math.round(Number(orderEur) * 1_000_000);
       if (testnetPilot) {
         if (amountMinor > 100_000) {
-          const res = await api.hostedOverCapOrder();
+          const res = await api.hostedOverCapOrder({ merchantDomain: orderDomain, amountMinor: String(amountMinor) });
           if (res.ok && res.data.run) {
             setOrderNotice({
               variant: 'warning',
@@ -91,11 +91,11 @@ export function GatewayView({
             });
           }
         } else {
-          const res = await api.hostedUnderCapOrder();
+          const res = await api.hostedUnderCapOrder({ merchantDomain: orderDomain, amountMinor: String(amountMinor) });
           if (res.ok && res.data.run) {
             setOrderNotice({
               variant: 'success',
-              text: `Order #${res.data.run.orderId} settled on Concordium Testnet (0.09 tEURQ locked, committed, and released to seller).`,
+              text: `Order #${res.data.run.orderId} settled on Concordium Testnet (${(Number(res.data.run.amountMinor) / 1_000_000).toFixed(6)} tEURQ released to seller).`,
             });
           } else {
             setOrderNotice({
@@ -214,7 +214,7 @@ export function GatewayView({
                   value={orderDomain}
                   onValueChange={setOrderDomain}
                   className="h-9 w-full"
-                  items={merchants.map((m) => ({
+                  items={testnetPilot ? [{ value: 'clearance.cv', label: 'clearance.cv (Testnet seller)' }] : merchants.map((m) => ({
                     value: m.domain,
                     label: `${m.domain} (${m.verified ? 'Verified' : 'Spoof Twin'})`,
                   }))}

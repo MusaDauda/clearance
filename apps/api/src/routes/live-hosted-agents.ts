@@ -1,4 +1,4 @@
-import { createHash, createPrivateKey, createPublicKey, randomBytes, randomUUID } from 'node:crypto';
+import { ECDH, createHash, createPrivateKey, createPublicKey, randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -55,7 +55,7 @@ export interface HostedRunRecord {
   agentAlias: string;
   orderId: string;
   amountMinor: string;
-  state: 'pending_approval' | 'released' | 'refunded' | 'blocked';
+  state: 'processing' | 'pending_approval' | 'released' | 'refunded' | 'blocked';
   details: Record<string, unknown>;
   createdAtIso: string;
 }
@@ -67,6 +67,7 @@ export interface HostedAgentsConfig {
   operatorAccount?: string;
   operatorSigningKeyHex?: string;
   sellerAccount?: string;
+  sponsor?: { account: string; signingKeyHex: string };
   sellerSigningKeyHex?: string;
   dossierSigningKeyPem?: string;
   maxRunsPerHour: number;
@@ -179,12 +180,7 @@ export function registerLiveHostedAgentRoutes(
     return null;
   }
 
-  async function authorizeHostedMutation(req: { hostname: string; headers: { authorization?: string } }) {
-    const host = (req.hostname ?? '').split(':')[0]?.toLowerCase() ?? '';
-    const isLocalLoopback = host === '127.0.0.1' || host === 'localhost';
-    if (isLocalLoopback || process.env.CLEARANCE_ALLOW_PUBLIC_HOSTED_DEMO === 'true') {
-      return;
-    }
+  async function authorizeHostedMutation(req: { headers: { authorization?: string } }) {
     const sessionAccount = await resolveBearerAccount(req.headers.authorization);
     if (!sessionAccount || sessionAccount !== buyerAccount) {
       throw new ClearanceError(
@@ -230,7 +226,7 @@ export function registerLiveHostedAgentRoutes(
     }
     const { rows: [row] } = await pool.query<{ total: string }>(
       `SELECT COUNT(*)::text AS total FROM cl_live.hosted_agent_runs
-       WHERE created_at > NOW() - INTERVAL '1 hour' AND state IN ('released', 'refunded')`,
+       WHERE created_at > NOW() - INTERVAL '1 hour' AND state IN ('processing', 'released', 'refunded')`,
     );
     if (Number(row?.total ?? '0') >= limit) {
       throw new ClearanceError('HOSTED_RATE_LIMIT', `Hosted Testnet execution limit (${limit}/hour) reached`, 429);
@@ -266,8 +262,9 @@ export function registerLiveHostedAgentRoutes(
     );
   }
 
-  async function listRuns(): Promise<HostedRunRecord[]> {
-    if (!pool) return memRuns.slice(0, 25);
+  async function listRuns(refundOnly = false, orderId?: string): Promise<HostedRunRecord[]> {
+    if (!pool) return memRuns.filter((run) => !refundOnly ||
+      (run.action === 'base-timeout-refund' && (orderId ? run.orderId === orderId : run.state === 'processing'))).slice(0, 25);
     const { rows } = await pool.query<{
       run_id: string;
       action: string;
@@ -277,14 +274,17 @@ export function registerLiveHostedAgentRoutes(
       state: HostedRunRecord['state'];
       details: Record<string, unknown>;
       created_at: Date;
-    }>(`SELECT * FROM cl_live.hosted_agent_runs ORDER BY created_at DESC LIMIT 25`);
+    }>(`SELECT * FROM cl_live.hosted_agent_runs
+      WHERE NOT $1::boolean OR (action = 'base-timeout-refund' AND
+        CASE WHEN $2::text IS NULL THEN state = 'processing' ELSE order_id::text = $2 END)
+      ORDER BY created_at DESC LIMIT 25`, [refundOnly, orderId ?? null]);
     return rows.map((r) => ({
       runId: r.run_id,
       action: r.action,
       agentAlias: r.agent_alias,
       orderId: r.order_id ?? '',
       amountMinor: r.amount_minor ?? '0',
-      state: r.state,
+      state: r.state === 'pending_approval' && r.action !== 'solana-over-cap' ? 'processing' : r.state,
       details: r.details,
       createdAtIso: (r.created_at instanceof Date ? r.created_at : new Date(r.created_at)).toISOString(),
     }));
@@ -318,14 +318,101 @@ export function registerLiveHostedAgentRoutes(
       cfg.contracts.swarmModuleReference,
   );
 
+  function submitHostedUpdate(params: Parameters<ConcordiumLiveBridge['submitPinnedContractUpdate']>[0]) {
+    const sponsor = cfg.sponsor?.account === sellerAccount && params.senderAccount === sellerAccount
+      ? undefined
+      : cfg.sponsor;
+    return liveChain.submitPinnedContractUpdate({ ...params, testnetGenesis: cfg.genesisHash ?? params.testnetGenesis, sponsor });
+  }
+
   const noStore = { 'Cache-Control': 'no-store' };
 
+  const localDelegations = new Map<string, Record<string, unknown>>();
+
+  app.post<{ Body: {
+    handle?: string;
+    label?: string;
+    publicKeyHex?: string;
+    chainType?: string;
+    perTxCapMinor?: number;
+    dailyCapMinor?: number;
+  } }>('/api/v1/hosted/delegations', async (req, reply) => {
+    await authorizeHostedMutation(req);
+    const { handle, label, chainType, publicKeyHex, perTxCapMinor = 0, dailyCapMinor = 0 } = req.body ?? {};
+    const base = chainType === 'evm-secp256k1';
+    const keyPattern = base ? /^(02|03)[a-f0-9]{64}$/ : /^[a-f0-9]{64}$/;
+    if (typeof handle !== 'string' || !/^[a-z0-9][a-z0-9-]{1,47}$/.test(handle) ||
+        (label !== undefined && (typeof label !== 'string' || label.length > 100)) ||
+        (!base && chainType !== 'solana-ed25519') || typeof publicKeyHex !== 'string' ||
+        !keyPattern.test(publicKeyHex) || !Number.isSafeInteger(perTxCapMinor) ||
+        !Number.isSafeInteger(dailyCapMinor) || perTxCapMinor <= 0 || dailyCapMinor < perTxCapMinor) {
+      throw new ClearanceError('INVALID_DELEGATION', 'Use a valid handle, external key and spending limits', 400);
+    }
+    if (base) {
+      try {
+        ECDH.convertKey(publicKeyHex, 'secp256k1', 'hex', 'hex', 'compressed');
+      } catch {
+        throw new ClearanceError('INVALID_DELEGATION_KEY', 'The Base key is not a valid compressed secp256k1 point', 400);
+      }
+    }
+    if (Object.hasOwn(catalog, handle) || Object.values(catalog).some((agent) => agent.publicKeyHex === publicKeyHex)) {
+      throw new ClearanceError('DELEGATION_EXISTS', 'This handle or key is already in the hosted fleet', 409);
+    }
+    if (!cfg.operatorSigningKeyHex || !cfg.operatorAccount || !cfg.contracts.swarmModuleReference) {
+      throw new ClearanceError('DELEGATION_SIGNER_UNCONFIGURED', 'The Testnet swarm operator is not configured', 503);
+    }
+    const namespace = base ? 'eip155:84532' : 'solana:devnet';
+    const expiresAt = new Date(Date.now() + 30 * 86_400_000).toISOString();
+    const draft = {
+      alias: handle, namespace, label: label?.trim() || handle, badgeId: '', publicKeyHex,
+      perTxCapMinor: String(perTxCapMinor), dailyCapMinor: String(dailyCapMinor),
+      revoked: false, revokedReason: null, nativeProof: null, expiresAt,
+    };
+    let reserved = false;
+    const tx = await submitHostedUpdate({
+      contractIndex: cfg.contracts.swarm,
+      moduleReference: cfg.contracts.swarmModuleReference,
+      contractName: 'clearance_swarm_registry',
+      entrypoint: 'register_sub_agent',
+      testnetGenesis: cfg.genesisHash ?? cfg.tokenDeployment().genesisHash,
+      senderAccount: cfg.operatorAccount,
+      senderSigningKeyHex: cfg.operatorSigningKeyHex,
+      payload: {
+        sub_agent_key: [...Buffer.from(publicKeyHex, 'hex')],
+        chain_type: base ? { EvmSecp256k1: [] } : { SolanaEd25519: [] },
+        per_tx_cap_minor: BigInt(perTxCapMinor), daily_cap_minor: BigInt(dailyCapMinor),
+        allowed_categories: 1, expires_at: expiresAt,
+      },
+      beforeBroadcast: async (txHash) => {
+        const pending = { ...draft, policyTxHash: txHash, finalized: false };
+        if (pool) {
+          const result = await pool.query(
+            'INSERT INTO cl_live.hosted_delegations (alias, public_key, agent) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING',
+            [handle, publicKeyHex, pending],
+          );
+          reserved = result.rowCount === 1;
+        } else if (!localDelegations.has(handle) && ![...localDelegations.values()].some((agent) => agent.publicKeyHex === publicKeyHex)) {
+          localDelegations.set(handle, pending);
+          reserved = true;
+        }
+        if (!reserved) throw new ClearanceError('DELEGATION_EXISTS', 'This handle or key already has a delegation submission', 409);
+      },
+    });
+    const agent = { ...draft, policyTxHash: tx.txHash, finalized: true, feePayerAccount: tx.feePayerAccount, feeMicroCcd: tx.feeMicroCcd };
+    if (pool) await pool.query('UPDATE cl_live.hosted_delegations SET agent = $2 WHERE alias = $1', [handle, agent]);
+    else localDelegations.set(handle, agent);
+    return reply.status(201).headers(noStore).send({ agent, txHash: tx.txHash });
+  });
+
   app.get('/api/v1/hosted/overview', async (_req, reply) => {
-    const [snapshot, baseAuth, solAuth, dbRuns] = await Promise.all([
+    const [snapshot, baseAuth, solAuth, dbRuns, delegated] = await Promise.all([
       liveChain.getConsensusSnapshot(),
       isRevoked('base-settlement-demo'),
       isRevoked('solana-settlement-demo'),
       listRuns(),
+      pool ? pool.query<{ agent: Record<string, unknown> }>(
+        "SELECT agent FROM cl_live.hosted_delegations WHERE agent->>'finalized' = 'true'",
+      ).then(({ rows }) => rows.map(({ agent }) => agent)) : [...localDelegations.values()].filter((agent) => agent.finalized),
     ]);
 
     let buyerTeurqMinor: string | null = null;
@@ -352,6 +439,16 @@ export function registerLiveHostedAgentRoutes(
       buyerCcdMicro = null;
     }
 
+    let sponsorCcdMicro: string | null = null;
+    if (cfg.sponsor) {
+      try {
+        const feeAccount = await liveChain.lookupAccount(cfg.sponsor.account);
+        if (feeAccount.foundOnChain) sponsorCcdMicro = feeAccount.availableMicroCcd;
+      } catch {
+        // The network can be reachable while the balance lookup is unavailable.
+      }
+    }
+
     const manifestReceipts = (manifest.verifiedSettlementSmoke?.orders ?? []).map((s) => ({
       label: s.scenario,
       agentAlias: s.agentAlias ?? (s.scenario.includes('solana') ? 'solana-settlement-demo' : 'base-settlement-demo'),
@@ -368,6 +465,7 @@ export function registerLiveHostedAgentRoutes(
     return reply.headers(noStore).send({
       network: 'concordium-testnet',
       hostedExecutionEnabled,
+      sponsorAccount: cfg.sponsor?.account ?? null,
       dossierSignerEnabled: Boolean(cfg.dossierSigningKeyPem),
       buyerAccount,
       sellerAccount,
@@ -376,6 +474,7 @@ export function registerLiveHostedAgentRoutes(
         buyerTeurqMinor,
         sellerTeurqMinor,
         buyerCcdMicro,
+        sponsorCcdMicro,
       },
       chain: {
         live: snapshot.live,
@@ -391,13 +490,29 @@ export function registerLiveHostedAgentRoutes(
       agents: [
         { ...catalog['base-settlement-demo'], revoked: baseAuth.revoked, revokedReason: baseAuth.reason },
         { ...catalog['solana-settlement-demo'], revoked: solAuth.revoked, revokedReason: solAuth.reason },
+        ...delegated,
       ],
       runs: dbRuns,
       verifiedManifestReceipts: manifestReceipts,
     });
   });
 
-  app.post('/api/v1/hosted/orders/under-cap', async (req, reply) => {
+  type CheckoutTerms = { merchantDomain?: string; amountMinor?: string };
+
+  function checkoutAmount(body: CheckoutTerms | undefined, overCap: boolean): string {
+    const merchant = body?.merchantDomain ?? DOMAIN;
+    const amount = body?.amountMinor ?? (overCap ? '150000' : '90000');
+    if (merchant !== DOMAIN) {
+      throw new ClearanceError('MERCHANT_UNAVAILABLE', 'The hosted Testnet seller is clearance.cv', 400);
+    }
+    if (typeof amount !== 'string' || !/^[1-9][0-9]{0,5}$/.test(amount) ||
+        BigInt(amount) > 400_000n || (BigInt(amount) > 100_000n) !== overCap) {
+      throw new ClearanceError('INVALID_ORDER_AMOUNT', 'Amount must match the selected approval path and fit within the 0.40 tEURQ daily cap', 400);
+    }
+    return amount;
+  }
+
+  app.post<{ Body: CheckoutTerms }>('/api/v1/hosted/orders/under-cap', async (req, reply) => {
     await authorizeHostedMutation(req);
     const alias: AgentAlias = 'base-settlement-demo';
     const auth = await isRevoked(alias);
@@ -408,7 +523,7 @@ export function registerLiveHostedAgentRoutes(
     await enforceHourlyQuota();
 
     const orderId = randomBytes(6).readUIntBE(0, 6).toString();
-    const amountMinor = '90000';
+    const amountMinor = checkoutAmount(req.body, false);
     const domainHash = sha256Bytes(DOMAIN);
     const schemaHash = sha256Bytes(SCHEMA_JSON);
     const expiresAt = new Date(Date.now() + 28_000).toISOString();
@@ -423,7 +538,7 @@ export function registerLiveHostedAgentRoutes(
       agentAlias: alias,
       orderId,
       amountMinor,
-      state: 'pending_approval',
+      state: 'processing',
       details: {
         sellerAccount: signers.sellerAccount,
         sellerBadgeId,
@@ -434,7 +549,7 @@ export function registerLiveHostedAgentRoutes(
     };
     await saveRun(initialRun);
 
-    const lock = await liveChain.submitPinnedContractUpdate({
+    const lock = await submitHostedUpdate({
       contractIndex: cfg.contracts.escrow,
       moduleReference: signers.escrowModuleRef,
       contractName: 'clearance_escrow',
@@ -455,9 +570,9 @@ export function registerLiveHostedAgentRoutes(
         tx_expiry_timestamp: expiresAt,
       },
     });
-    await updateRunByOrder(orderId, 'pending_approval', { lockTxHash: lock.txHash, phase: 'locked' });
+    await updateRunByOrder(orderId, 'processing', { lockTxHash: lock.txHash, phase: 'locked' });
 
-    const commit = await liveChain.submitPinnedContractUpdate({
+    const commit = await submitHostedUpdate({
       contractIndex: cfg.contracts.escrow,
       moduleReference: signers.escrowModuleRef,
       contractName: 'clearance_escrow',
@@ -469,9 +584,9 @@ export function registerLiveHostedAgentRoutes(
         committed_payload_sha256: sha256Bytes(delivery),
       },
     });
-    await updateRunByOrder(orderId, 'pending_approval', { commitTxHash: commit.txHash, phase: 'committed' });
+    await updateRunByOrder(orderId, 'processing', { commitTxHash: commit.txHash, phase: 'committed' });
 
-    const release = await liveChain.submitPinnedContractUpdate({
+    const release = await submitHostedUpdate({
       contractIndex: cfg.contracts.escrow,
       moduleReference: signers.escrowModuleRef,
       contractName: 'clearance_escrow',
@@ -491,8 +606,12 @@ export function registerLiveHostedAgentRoutes(
       sellerBadgeId,
       deliveredPayloadSha256,
       lockTxHash: lock.txHash,
+      lockFeePayerAccount: lock.feePayerAccount,
+      lockFeeMicroCcd: lock.feeMicroCcd,
       commitTxHash: commit.txHash,
       releaseTxHash: release.txHash,
+      releaseFeePayerAccount: release.feePayerAccount,
+      releaseFeeMicroCcd: release.feeMicroCcd,
       ccdscanUrl: release.ccdscanUrl,
       phase: 'released',
     };
@@ -501,7 +620,7 @@ export function registerLiveHostedAgentRoutes(
     return reply.headers(noStore).send({ run });
   });
 
-  app.post('/api/v1/hosted/orders/over-cap', async (req, reply) => {
+  app.post<{ Body: CheckoutTerms }>('/api/v1/hosted/orders/over-cap', async (req, reply) => {
     await authorizeHostedMutation(req);
     const alias: AgentAlias = 'solana-settlement-demo';
     const auth = await isRevoked(alias);
@@ -509,7 +628,7 @@ export function registerLiveHostedAgentRoutes(
       throw new ClearanceError('AGENT_REVOKED', `Agent ${alias} spending authority is revoked`, 403);
     }
     const orderId = randomBytes(6).readUIntBE(0, 6).toString();
-    const amountMinor = '150000';
+    const amountMinor = checkoutAmount(req.body, true);
     const run: HostedRunRecord = {
       runId: randomUUID(),
       action: 'solana-over-cap',
@@ -521,7 +640,7 @@ export function registerLiveHostedAgentRoutes(
         sellerAccount,
         sellerBadgeId,
         sku: 'Market Telemetry Feed (Premium)',
-        holdReason: 'Amount 0.15 tEURQ exceeds 0.10 tEURQ per-transaction cap',
+        holdReason: 'Order exceeds the 0.10 tEURQ automatic cap',
       },
       createdAtIso: new Date().toISOString(),
     };
@@ -536,9 +655,12 @@ export function registerLiveHostedAgentRoutes(
       throw new ClearanceError('INVALID_ORDER_ID', 'Expected numeric hosted order ID', 400);
     }
     const runs = await listRuns();
-    const pending = runs.find((r) => r.orderId === orderId && r.state === 'pending_approval');
+    const pending = runs.find((r) => r.orderId === orderId && r.action === 'solana-over-cap' && r.state === 'pending_approval');
     if (!pending) {
       throw new ClearanceError('HOSTED_ORDER_NOT_FOUND', 'No pending hosted order found for this ID', 404);
+    }
+    if (pending.details.sellerAccount !== sellerAccount || pending.details.sellerBadgeId !== sellerBadgeId) {
+      throw new ClearanceError('MERCHANT_CHANGED', 'The seller changed after the order was created', 409);
     }
     const alias = pending.agentAlias as AgentAlias;
     const auth = await isRevoked(alias);
@@ -552,11 +674,24 @@ export function registerLiveHostedAgentRoutes(
     const schemaHash = sha256Bytes(SCHEMA_JSON);
     const approvalExpiry = new Date(Date.now() + 86_400_000).toISOString();
 
-    const approval = await liveChain.submitPinnedContractUpdate({
+    if (pool) {
+      const claimed = await pool.query(
+        "UPDATE cl_live.hosted_agent_runs SET state = 'processing' WHERE order_id = $1 AND action = 'solana-over-cap' AND state = 'pending_approval'",
+        [orderId],
+      );
+      if (claimed.rowCount !== 1) throw new ClearanceError('APPROVAL_IN_PROGRESS', 'This order is already processing', 409);
+    } else if (pending.state === 'pending_approval') {
+      pending.state = 'processing';
+    } else {
+      throw new ClearanceError('APPROVAL_IN_PROGRESS', 'This order is already processing', 409);
+    }
+
+    const approval = await submitHostedUpdate({
       contractIndex: cfg.contracts.swarm,
       moduleReference: signers.swarmModuleRef,
       contractName: 'clearance_swarm_registry',
       entrypoint: 'approve_high_value_order',
+      beforeBroadcast: (approvalTxHash) => updateRunByOrder(orderId, 'processing', { approvalTxHash }),
       senderAccount: signers.buyerAccount,
       senderSigningKeyHex: signers.buyerKey,
       payload: {
@@ -569,7 +704,7 @@ export function registerLiveHostedAgentRoutes(
       },
     });
 
-    const lock = await liveChain.submitPinnedContractUpdate({
+    const lock = await submitHostedUpdate({
       contractIndex: cfg.contracts.escrow,
       moduleReference: signers.escrowModuleRef,
       contractName: 'clearance_escrow',
@@ -593,7 +728,7 @@ export function registerLiveHostedAgentRoutes(
 
     const delivery = Buffer.from(JSON.stringify({ telemetry: `Clearance approved order ${orderId}` }));
     const deliveredPayloadSha256 = createHash('sha256').update(delivery).digest('hex');
-    const commit = await liveChain.submitPinnedContractUpdate({
+    const commit = await submitHostedUpdate({
       contractIndex: cfg.contracts.escrow,
       moduleReference: signers.escrowModuleRef,
       contractName: 'clearance_escrow',
@@ -606,7 +741,7 @@ export function registerLiveHostedAgentRoutes(
       },
     });
 
-    const release = await liveChain.submitPinnedContractUpdate({
+    const release = await submitHostedUpdate({
       contractIndex: cfg.contracts.escrow,
       moduleReference: signers.escrowModuleRef,
       contractName: 'clearance_escrow',
@@ -625,8 +760,12 @@ export function registerLiveHostedAgentRoutes(
       deliveredPayloadSha256,
       approvalTxHash: approval.txHash,
       lockTxHash: lock.txHash,
+      lockFeePayerAccount: lock.feePayerAccount,
+      lockFeeMicroCcd: lock.feeMicroCcd,
       commitTxHash: commit.txHash,
       releaseTxHash: release.txHash,
+      releaseFeePayerAccount: release.feePayerAccount,
+      releaseFeeMicroCcd: release.feeMicroCcd,
       ccdscanUrl: release.ccdscanUrl,
     };
     await updateRunByOrder(orderId, 'released', details);
@@ -635,27 +774,64 @@ export function registerLiveHostedAgentRoutes(
     });
   });
 
-  app.post('/api/v1/hosted/orders/timeout-refund', async (req, reply) => {
-    await authorizeHostedMutation(req);
+  const refundSlaSeconds = 10;
+  let refundInFlight: Promise<HostedRunRecord> | undefined;
+
+  async function runTimeoutRefund(resumeOnly: boolean, requestedOrderId?: string): Promise<HostedRunRecord> {
+    const signers = requireSigners();
+    const [existing] = await listRuns(true, requestedOrderId);
+    if (existing) {
+      if (existing.state !== 'processing') return existing;
+      const { lockTxHash, refundTxHash } = existing.details;
+      if (typeof refundTxHash === 'string') {
+        const tx = await liveChain.lookupTransaction(refundTxHash);
+        if (tx.status === 'finalized' && tx.executionOutcome === 'success') {
+          const details = { ...existing.details, phase: 'refunded', ccdscanUrl: ccdscanTx(refundTxHash), refundFeePayerAccount: tx.feePayerAccount, refundFeeMicroCcd: tx.sponsorFeeMicroCcd ?? tx.costMicroCcd };
+          await updateRunByOrder(existing.orderId, 'refunded', details);
+          return { ...existing, state: 'refunded', details };
+        }
+        if (tx.status !== 'finalized' || tx.executionOutcome !== 'rejected') return existing;
+      }
+      if (typeof lockTxHash !== 'string') {
+        return existing;
+      }
+      const lock = await liveChain.lookupTransaction(lockTxHash);
+      if (lock.status !== 'finalized') return existing;
+      if (lock.executionOutcome !== 'success') {
+        await updateRunByOrder(existing.orderId, 'blocked', { phase: 'lock_rejected' });
+        return { ...existing, state: 'blocked' };
+      }
+      const eligible = Date.parse(String(existing.details.refundEligibleAt ?? existing.createdAtIso)) + (refundSlaSeconds + 2) * 1000;
+      if (Date.now() < eligible) return existing;
+      return refundLockedRun(existing, signers);
+    }
+    if (resumeOnly || requestedOrderId) {
+      throw new ClearanceError('REFUND_ORDER_NOT_FOUND', 'No matching hosted timeout order to resume', 404);
+    }
     const alias: AgentAlias = 'base-settlement-demo';
     const auth = await isRevoked(alias);
     if (auth.revoked) {
       throw new ClearanceError('AGENT_REVOKED', `Agent ${alias} spending authority is revoked`, 403);
     }
-    const signers = requireSigners();
     await enforceHourlyQuota();
 
     const orderId = randomBytes(6).readUIntBE(0, 6).toString();
     const amountMinor = '75000';
     const domainHash = sha256Bytes(DOMAIN);
     const schemaHash = sha256Bytes(SCHEMA_JSON);
-    const slaSeconds = 10;
 
-    const lock = await liveChain.submitPinnedContractUpdate({
+    const initialRun: HostedRunRecord = {
+      runId: randomUUID(), action: 'base-timeout-refund', agentAlias: alias, orderId, amountMinor,
+      state: 'processing', createdAtIso: new Date().toISOString(),
+      details: { sellerAccount: signers.sellerAccount, sellerBadgeId, phase: 'locking' },
+    };
+    await saveRun(initialRun);
+    const lock = await submitHostedUpdate({
       contractIndex: cfg.contracts.escrow,
       moduleReference: signers.escrowModuleRef,
       contractName: 'clearance_escrow',
       entrypoint: 'lock_escrow',
+      beforeBroadcast: (lockTxHash) => updateRunByOrder(orderId, 'processing', { lockTxHash }),
       senderAccount: signers.buyerAccount,
       senderSigningKeyHex: signers.buyerKey,
       payload: {
@@ -668,45 +844,60 @@ export function registerLiveHostedAgentRoutes(
         category_bit: 1,
         expected_schema_hash: schemaHash,
         required_field_marker: [...Buffer.from(REQUIRED_FIELD)],
-        sla_duration_secs: BigInt(slaSeconds),
+        sla_duration_secs: BigInt(refundSlaSeconds),
         tx_expiry_timestamp: new Date(Date.now() + 28_000).toISOString(),
       },
     });
 
-    const deadlineMs = Date.parse(lock.blockTime) + (slaSeconds + 2) * 1000;
+    const details = { ...initialRun.details, lockTxHash: lock.txHash, phase: 'locked', refundEligibleAt: lock.blockTime };
+    await updateRunByOrder(orderId, 'processing', details);
+    const deadlineMs = Date.parse(lock.blockTime) + (refundSlaSeconds + 2) * 1000;
     while (Date.now() < deadlineMs) {
       await new Promise((resolve) => setTimeout(resolve, 2_000));
     }
+    return refundLockedRun({ ...initialRun, details }, signers);
+  }
 
-    const refund = await liveChain.submitPinnedContractUpdate({
+  async function refundLockedRun(run: HostedRunRecord, signers: ReturnType<typeof requireSigners>): Promise<HostedRunRecord> {
+    const refund = await submitHostedUpdate({
       contractIndex: cfg.contracts.escrow,
       moduleReference: signers.escrowModuleRef,
       contractName: 'clearance_escrow',
       entrypoint: 'claim_timeout_refund',
+      beforeBroadcast: (refundTxHash) => updateRunByOrder(run.orderId, 'processing', { refundTxHash, phase: 'refunding' }),
       senderAccount: signers.buyerAccount,
       senderSigningKeyHex: signers.buyerKey,
-      payload: { order_id: BigInt(orderId) },
+      payload: { order_id: BigInt(run.orderId) },
     });
+    const details = { ...run.details, refundTxHash: refund.txHash, refundFeePayerAccount: refund.feePayerAccount, refundFeeMicroCcd: refund.feeMicroCcd, ccdscanUrl: refund.ccdscanUrl, phase: 'refunded' };
+    await updateRunByOrder(run.orderId, 'refunded', details);
+    return { ...run, state: 'refunded', details };
+  }
 
-    const run: HostedRunRecord = {
-      runId: randomUUID(),
-      action: 'base-timeout-refund',
-      agentAlias: alias,
-      orderId,
-      amountMinor,
-      state: 'refunded',
-      details: {
-        sellerAccount: signers.sellerAccount,
-        sellerBadgeId,
-        lockTxHash: lock.txHash,
-        refundTxHash: refund.txHash,
-        ccdscanUrl: refund.ccdscanUrl,
-      },
-      createdAtIso: new Date().toISOString(),
-    };
-    await saveRun(run);
-    return reply.headers(noStore).send({ run });
+  app.post<{ Body: { resumeOnly?: boolean; orderId?: string } }>('/api/v1/hosted/orders/timeout-refund', async (req, reply) => {
+    await authorizeHostedMutation(req);
+    if (refundInFlight) throw new ClearanceError('REFUND_IN_PROGRESS', 'A refund request is already running', 409);
+    refundInFlight = runTimeoutRefund(req.body?.resumeOnly === true, req.body?.orderId).finally(() => { refundInFlight = undefined; });
+    const run = await refundInFlight;
+    return reply.status(run.state === 'processing' ? 202 : 200).headers(noStore).send({ run });
   });
+
+  if (pool && hostedExecutionEnabled) {
+    const timer = setInterval(() => {
+      if (refundInFlight) return;
+      refundInFlight = runTimeoutRefund(true).finally(() => { refundInFlight = undefined; });
+      void refundInFlight.catch((error: unknown) => {
+        if (!(error instanceof ClearanceError && error.code === 'REFUND_ORDER_NOT_FOUND')) {
+          app.log.warn({ err: error }, 'Hosted timeout refund reconciliation failed');
+        }
+      });
+    }, 15_000);
+    timer.unref();
+    app.addHook('preClose', async () => {
+      clearInterval(timer);
+      await refundInFlight?.catch(() => undefined);
+    });
+  }
 
   app.post<{ Params: { alias: string }; Body: { reason?: string } }>('/api/v1/hosted/agents/:alias/revoke', async (req, reply) => {
     await authorizeHostedMutation(req);

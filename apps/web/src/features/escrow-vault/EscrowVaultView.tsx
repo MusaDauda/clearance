@@ -52,7 +52,7 @@ import {
 } from '@/components/ui/table';
 
 type StatusFilter = 'all' | 'locked' | 'timeout_ready' | 'released' | 'refunded' | 'direct_plt';
-type MerchantOption = 'acme-data.io' | 'bad-feed.io';
+type MerchantOption = 'acme-data.io' | 'bad-feed.io' | 'clearance.cv';
 
 interface NoticeState {
   variant: 'success' | 'error' | 'info';
@@ -282,7 +282,7 @@ export function EscrowVaultView({
   const [drawerNotice, setDrawerNotice] = useState<NoticeState | null>(null);
 
   const [lockOpen, setLockOpen] = useState(false);
-  const [lockDomain, setLockDomain] = useState<MerchantOption>('acme-data.io');
+  const [lockDomain, setLockDomain] = useState<MerchantOption>(testnetPilot ? 'clearance.cv' : 'acme-data.io');
   const [lockAmountEur, setLockAmountEur] = useState('25');
   const [lockSlaSecs, setLockSlaSecs] = useState(60);
   const [lockRail, setLockRail] = useState<EscrowItem['rail']>('cis2_teurq_escrow');
@@ -522,8 +522,8 @@ export function EscrowVaultView({
 
     try {
       if (testnetPilot) {
-        const res = await api.hostedTimeoutRefund();
-        if (res.ok && res.data.run) {
+        const res = await api.hostedTimeoutRefund(true, String(orderId));
+        if (res.ok && res.data.run?.state === 'refunded') {
           const tx = String(res.data.run.details.refundTxHash ?? res.data.run.details.lockTxHash ?? '');
           const okNotice: NoticeState = {
             variant: 'success',
@@ -573,8 +573,8 @@ export function EscrowVaultView({
     setNotice(null);
     try {
       if (testnetPilot) {
-        const res = await api.hostedTimeoutRefund();
-        if (res.ok && res.data.run) {
+        const res = await api.hostedTimeoutRefund(true);
+        if (res.ok && res.data.run?.state === 'refunded') {
           const tx = String(res.data.run.details.refundTxHash ?? '');
           setNotice({
             variant: 'success',
@@ -648,12 +648,10 @@ export function EscrowVaultView({
     setLockPending(true);
     try {
       if (testnetPilot) {
-        const res =
-          lockDomain === 'bad-feed.io'
-            ? await api.hostedTimeoutRefund()
-            : amountMinor > 100_000
-              ? await api.hostedOverCapOrder()
-              : await api.hostedUnderCapOrder();
+        const terms = { merchantDomain: lockDomain, amountMinor: String(amountMinor) };
+        const res = amountMinor > 100_000
+          ? await api.hostedOverCapOrder(terms)
+          : await api.hostedUnderCapOrder(terms);
         if (res.ok && res.data.run) {
           setLockOpen(false);
           setNotice({
@@ -1156,7 +1154,7 @@ export function EscrowVaultView({
               <Field>
                 <FieldLabel>Merchant Domain</FieldLabel>
                 <Select
-                  items={MERCHANT_OPTIONS}
+                  items={testnetPilot ? [{ value: 'clearance.cv', label: 'clearance.cv (Testnet seller)' }] : MERCHANT_OPTIONS}
                   value={lockDomain}
                   onValueChange={setLockDomain}
                   ariaLabel="Merchant domain"

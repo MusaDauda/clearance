@@ -1,6 +1,7 @@
 import {
   AccountAddress,
   BlockHash,
+  CcdAmount,
   ContractAddress,
   ContractEvent,
   Parameter,
@@ -26,6 +27,7 @@ const ACCOUNT = '3BA2fsHsRn1Yn7y4eL44Dw97XuZWEZKBohDfRUxabf8nLRQzbY';
 it('decodes sender, contract call and CIS-2 mint details from a finalized update', async () => {
   const blockHash = BlockHash.fromHexString('77'.repeat(32));
   const sender = AccountAddress.fromBase58(ACCOUNT);
+  const sponsor = AccountAddress.fromBase58('3TfrrjCcHGciAwyQrMt3SnARHR1wBhzf9Fn4etYTekXhpNkd93');
   const contract = ContractAddress.create(77n, 0n);
   const receiveName = ReceiveName.fromString('clearance_cis2_teurq.faucet_mint');
   const event = ContractEvent.fromHexString(
@@ -39,7 +41,8 @@ it('decodes sender, contract call and CIS-2 mint details from a finalized update
         type: TransactionSummaryType.AccountTransaction,
         transactionType: TransactionKindString.Update,
         sender,
-        cost: 150n,
+        cost: 0n,
+        sponsor: { sponsor, cost: CcdAmount.fromMicroCcd(7_436_123n) },
         events: [{
           tag: TransactionEventTag.Updated,
           address: contract,
@@ -53,6 +56,8 @@ it('decodes sender, contract call and CIS-2 mint details from a finalized update
 
   await expect(bridge().lookupTransaction('88'.repeat(32))).resolves.toMatchObject({
     transactionType: 'update',
+    feePayerAccount: sponsor.toString(),
+    sponsorFeeMicroCcd: '7436123',
     sender: ACCOUNT,
     target: '<77, 0>',
     entrypoint: 'clearance_cis2_teurq.faucet_mint',

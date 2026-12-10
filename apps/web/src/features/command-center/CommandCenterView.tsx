@@ -1237,6 +1237,7 @@ export function CommandCenterView({
       </section>
 
       <DelegateAgentDialog
+        testnetPilot={testnetPilot}
         open={delegateOpen}
         onOpenChange={setDelegateOpen}
         principalAccount={principal?.principalAccount ?? ''}
@@ -1247,7 +1248,9 @@ export function CommandCenterView({
           setFeedback({
             variant: 'success',
             title: `Delegated ${agent.handle} (${agent.chainNamespace})`,
-            detail: txHash
+            detail: testnetPilot && txHash
+              ? `Concordium swarm delegation finalized � tx ${shortHash(txHash, 12, 8)}`
+              : txHash
               ? `CIS-8004 badge ${agent.badgeId} · sponsored tx ${shortHash(txHash, 12, 8)}`
               : `CIS-8004 badge ${agent.badgeId} anchored with €0.00 user gas.`,
           });

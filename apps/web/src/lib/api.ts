@@ -1,4 +1,5 @@
-import { clearLiveSession, getLiveSessionToken } from './live-session';
+import { getWalletSnapshot } from './wallet';
+import { clearLiveSession, ensureLiveSession, getLiveSessionToken } from './live-session';
 
 export type PublicRoutePath =
   | '/'
@@ -280,6 +281,8 @@ export interface HostedAgentItem {
   dailyCapMinor: string;
   revoked: boolean;
   revokedReason: string | null;
+  expiresAt?: string;
+  policyTxHash?: string;
   nativeProof: { txHash?: string; signature?: string; agentAddress: string; explorerUrl?: string } | null;
 }
 
@@ -289,7 +292,7 @@ export interface HostedRunItem {
   agentAlias: string;
   orderId: string;
   amountMinor: string;
-  state: 'pending_approval' | 'released' | 'refunded' | 'blocked';
+  state: 'processing' | 'pending_approval' | 'released' | 'refunded' | 'blocked';
   details: Record<string, unknown>;
   createdAtIso: string;
 }
@@ -310,11 +313,12 @@ export interface HostedManifestReceipt {
 export interface HostedOverviewResponse {
   network: string;
   hostedExecutionEnabled: boolean;
+  sponsorAccount?: string | null;
   dossierSignerEnabled: boolean;
   buyerAccount: string;
   sellerAccount: string;
   sellerBadgeId: string;
-  balances: { buyerTeurqMinor: string | null; sellerTeurqMinor: string | null; buyerCcdMicro?: string | null };
+  balances: { buyerTeurqMinor: string | null; sellerTeurqMinor: string | null; buyerCcdMicro?: string | null; sponsorCcdMicro?: string | null };
   chain: { live: boolean; lastFinalizedBlock: string; lastFinalizedBlockHeight: number };
   contracts: { teurq: string; swarm: string; escrow: string; cis8004: string };
   agents: HostedAgentItem[];
@@ -329,6 +333,14 @@ export interface ApiFetchResult<T> {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<ApiFetchResult<T>> {
+  const needsWalletSession = !['GET', undefined].includes(init?.method) &&
+    (path.startsWith('/api/v1/hosted/orders/') || path.startsWith('/api/v1/hosted/agents/') ||
+      path === '/api/v1/hosted/delegations' || path === '/api/v1/policies');
+  if (needsWalletSession) {
+    const wallet = getWalletSnapshot();
+    if (!wallet.accountAddress) throw new Error('Connect a Concordium Testnet wallet first.');
+    await ensureLiveSession(wallet.accountAddress);
+  }
   const token = getLiveSessionToken();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -419,11 +431,17 @@ export const api = {
     ),
   liveEscrows: () => getJson<{ orders: Array<Record<string, unknown>> }>('/api/v1/wallet/escrow-locks'),
   hostedOverview: () => getJson<HostedOverviewResponse>('/api/v1/hosted/overview'),
-  hostedUnderCapOrder: () => postJson<{ run?: HostedRunItem; message?: string; code?: string }>('/api/v1/hosted/orders/under-cap', {}),
-  hostedOverCapOrder: () => postJson<{ run?: HostedRunItem; message?: string; code?: string }>('/api/v1/hosted/orders/over-cap', {}),
+  delegateHostedAgent: (body: {
+    handle: string; label?: string; chainType: string; publicKeyHex: string;
+    perTxCapMinor: number; dailyCapMinor: number;
+  }) => postJson<{ agent?: HostedAgentItem; txHash?: string; code?: string; message?: string }>('/api/v1/hosted/delegations', body),
+  saveTestnetCaps: (autoSpendCapMinor: string, dailySwarmCapMinor: string) =>
+    patchJson<{ message?: string }>('/api/v1/policies', { autoSpendCapMinor, dailySwarmCapMinor }),
+  hostedUnderCapOrder: (terms?: { merchantDomain: string; amountMinor: string }) => postJson<{ run?: HostedRunItem; message?: string; code?: string }>('/api/v1/hosted/orders/under-cap', terms ?? {}),
+  hostedOverCapOrder: (terms?: { merchantDomain: string; amountMinor: string }) => postJson<{ run?: HostedRunItem; message?: string; code?: string }>('/api/v1/hosted/orders/over-cap', terms ?? {}),
   hostedApproveOrder: (orderId: string) =>
     postJson<{ run?: HostedRunItem; message?: string; code?: string }>(`/api/v1/hosted/orders/${encodeURIComponent(orderId)}/approve`, {}),
-  hostedTimeoutRefund: () => postJson<{ run?: HostedRunItem; message?: string; code?: string }>('/api/v1/hosted/orders/timeout-refund', {}),
+  hostedTimeoutRefund: (resumeOnly = false, orderId?: string) => postJson<{ run?: HostedRunItem; message?: string; code?: string }>('/api/v1/hosted/orders/timeout-refund', { resumeOnly, orderId }),
   hostedRevokeAgent: (alias: string, reason?: string) =>
     postJson<{ alias: string; revoked: boolean; message?: string }>(`/api/v1/hosted/agents/${encodeURIComponent(alias)}/revoke`, { reason }),
   hostedRestoreAgent: (alias: string) =>

@@ -17,6 +17,7 @@ export interface AppConfig {
   readonly dossierSigningKeyPem?: string;
   readonly operatorAccount?: string;
   readonly operatorSigningKeyHex?: string;
+  readonly sponsor?: { account: string; signingKeyHex: string };
   readonly sellerAccount?: string;
   readonly sellerSigningKeyHex?: string;
   readonly hostedAgentMaxRunsPerHour: number;
@@ -39,13 +40,27 @@ export interface AppConfig {
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
+  const sponsorAccount = env.CONCORDIUM_SPONSOR_ACCOUNT?.trim();
+  const sponsorKey = env.CONCORDIUM_SPONSOR_PRIVATE_KEY?.trim();
+  const offlineMode = env.CLEARANCE_OFFLINE_MODE !== 'false';
+  if (!offlineMode && Boolean(sponsorAccount) !== Boolean(sponsorKey)) {
+    throw new Error('Set both CONCORDIUM_SPONSOR_ACCOUNT and CONCORDIUM_SPONSOR_PRIVATE_KEY for Testnet sponsorship');
+  }
+  if (!offlineMode && sponsorAccount && (
+    !/^[1-9A-HJ-NP-Za-km-z]{50}$/.test(sponsorAccount) ||
+    !/^(?:0x)?[a-f0-9]{64}$/i.test(sponsorKey ?? '') ||
+    sponsorAccount === env.CLEARANCE_OPERATOR_ACCOUNT?.trim()
+  )) {
+    throw new Error('Configure a valid Testnet sponsor address and signing key separate from the operator');
+  }
   return {
     host: env.API_HOST ?? '127.0.0.1',
     port: Number(env.API_PORT ?? env.PORT ?? '8001'),
     databaseUrl: env.DATABASE_URL && env.USE_POSTGRES === 'true' ? env.DATABASE_URL : undefined,
     walletOrigin: env.CLEARANCE_WALLET_ORIGIN?.trim() || undefined,
     network: env.CLEARANCE_NETWORK === 'mainnet' ? 'mainnet' : 'testnet',
-    offlineMode: env.CLEARANCE_OFFLINE_MODE !== 'false',
+    offlineMode,
+    sponsor: sponsorAccount && sponsorKey ? { account: sponsorAccount, signingKeyHex: sponsorKey } : undefined,
     grpcHost: env.CONCORDIUM_GRPC_HOST ?? 'grpc.testnet.concordium.com',
     grpcPort: Number(env.CONCORDIUM_GRPC_PORT ?? '20000'),
     grpcTimeoutMs: Number(env.CONCORDIUM_GRPC_TIMEOUT_MS ?? '10000'),

@@ -341,12 +341,17 @@ export function OnboardingView({
       const normalizedDaily = Math.max(dailyCapEur, autoCapEur);
       const activeCountries = countries.length > 0 ? [...countries].sort() : ['GB'];
       if (testnetPilot) {
-        setNotice({
+        const result = await api.saveTestnetCaps(String(autoCapEur * 1_000_000), String(normalizedDaily * 1_000_000));
+        setNotice(result.ok ? {
           variant: 'success',
-          title: 'Concordium Testnet Swarm Policy Active (<13377,0>)',
-          detail: `Enforcing on-chain spend caps and jurisdictions (${activeCountries.join(', ')}) with zero raw PII stored.`,
+          title: 'Checkout policy saved',
+          detail: 'The wallet’s checkout limits were saved. Standing Web3ID proofs and jurisdiction rules are unavailable in this flow.',
+        } : {
+          variant: 'error',
+          title: 'Could not save Testnet checkout policy',
+          detail: result.data.message ?? 'Connect your wallet and try again.',
         });
-        onChanged();
+        if (result.ok) onChanged();
         return;
       }
       const res = await api.saveHouseRules({
@@ -896,7 +901,7 @@ export function OnboardingView({
                     Open Command Center
                   </Button>
                   <Button size="sm" loading={busy} onClick={handleSaveRules}>
-                    Sign Standing ZK Session
+                    {testnetPilot ? 'Save Checkout Limits' : 'Sign Standing ZK Session'}
                   </Button>
                 </div>
               </CardFooter>

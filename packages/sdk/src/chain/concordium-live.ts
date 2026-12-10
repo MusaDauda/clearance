@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   AccountAddress,
   buildBasicAccountSigner,
@@ -85,6 +86,8 @@ export interface LiveTransactionLookupResult {
   }>;
   readonly blockHashes: string[];
   readonly costMicroCcd: string | null;
+  readonly feePayerAccount?: string | null;
+  readonly sponsorFeeMicroCcd?: string | null;
   readonly summary: string;
   readonly ccdscanUrl: string;
 }
@@ -673,6 +676,12 @@ export class ConcordiumLiveBridge {
       tokenEvents,
       blockHashes: [outcome.blockHash.toString()],
       costMicroCcd,
+      feePayerAccount: outcome.summary?.type === TransactionSummaryType.AccountTransaction
+        ? (outcome.summary.sponsor?.sponsor ?? outcome.summary.sender).toString()
+        : null,
+      sponsorFeeMicroCcd: outcome.summary?.type === TransactionSummaryType.AccountTransaction
+        ? outcome.summary.sponsor?.cost.microCcdAmount.toString() ?? null
+        : null,
       summary: `${outcomeLabel} in block ${outcome.blockHash.toString().slice(0, 14)}...`,
       ccdscanUrl,
     };
@@ -1049,16 +1058,20 @@ export class ConcordiumLiveBridge {
     contractIndex: bigint;
     moduleReference: string;
     contractName: 'clearance_swarm_registry' | 'clearance_escrow';
-    entrypoint: 'approve_high_value_order' | 'lock_escrow' | 'commit_delivery' | 'reveal_delivery' | 'claim_timeout_refund';
+    entrypoint: 'register_sub_agent' | 'approve_high_value_order' | 'lock_escrow' | 'commit_delivery' | 'reveal_delivery' | 'claim_timeout_refund';
     senderAccount: string;
     senderSigningKeyHex: string;
+    sponsor?: { account: string; signingKeyHex: string };
     payload: Record<string, unknown>;
     energyLimit?: bigint;
+    testnetGenesis?: string;
+    beforeBroadcast?: (txHash: string) => Promise<void>;
   }): Promise<{
     txHash: string;
     blockHash: string;
     blockTime: string;
     feeMicroCcd: string;
+    feePayerAccount: string;
     parameterHex: string;
     ccdscanUrl: string;
   }> {
@@ -1069,7 +1082,10 @@ export class ConcordiumLiveBridge {
     const sender = AccountAddress.fromBase58(params.senderAccount);
     const signer = buildBasicAccountSigner(cleanKey);
     const client = this.createClient();
-    const { lastFinalizedBlock } = await client.getConsensusStatus();
+    const { lastFinalizedBlock, genesisBlock } = await client.getConsensusStatus();
+    if (this.network !== 'testnet' || (params.testnetGenesis && genesisBlock.toString() !== params.testnetGenesis)) {
+      throw new ClearanceError('WRONG_CHAIN', 'Expected Concordium Testnet', 503);
+    }
     const contract = ContractAddress.create(params.contractIndex, 0n);
     const modRef = ModuleReference.fromHexString(params.moduleReference);
     const [instance, schema, { blockSlotTime }] = await Promise.all([
@@ -1098,8 +1114,9 @@ export class ConcordiumLiveBridge {
     const expiry = TransactionExpiry.fromDate(new Date(Math.max(Date.now(), blockSlotTime.getTime()) + 30_000));
     const maxEnergy = params.energyLimit ?? 12_000n;
     const neededEnergy = sim.usedEnergy.value + 1_500n;
-    const energy = neededEnergy < 4_000n ? 4_000n : neededEnergy > maxEnergy ? maxEnergy : neededEnergy;
-    const signable = Transaction.updateContract(
+    const desiredEnergy = neededEnergy < 4_000n ? 4_000n : neededEnergy;
+    const energy = desiredEnergy > maxEnergy ? maxEnergy : desiredEnergy;
+    const builder = Transaction.updateContract(
       {
         amount: CcdAmount.zero(),
         address: contract,
@@ -1108,10 +1125,35 @@ export class ConcordiumLiveBridge {
       },
       Energy.create(energy),
     )
-      .addMetadata({ sender, nonce, expiry })
-      .build();
+      .addMetadata({ sender, nonce, expiry });
+
+    let signable: Transaction.Signable;
+    let expectedSponsor: AccountAddress.Type | undefined;
+    if (params.sponsor) {
+      const sponsorKey = params.sponsor.signingKeyHex.trim().replace(/^0x/i, '');
+      if (!/^[0-9a-fA-F]{64}$/.test(sponsorKey)) {
+        throw new ClearanceError('INVALID_SPONSOR_KEY', 'Expected a 64-hex Concordium sponsor key', 503);
+      }
+      expectedSponsor = AccountAddress.fromBase58(params.sponsor.account);
+      if (AccountAddress.equals(sender, expectedSponsor)) {
+        throw new ClearanceError('SPONSOR_EQUALS_SENDER', 'The fee sponsor must be a separate Concordium account', 503);
+      }
+      const unsigned = builder.addSponsor(expectedSponsor).build();
+      const sponsored = await Transaction.sponsor(unsigned, buildBasicAccountSigner(sponsorKey));
+      const { sponsor: signature } = sponsored.version === 1 ? sponsored.signatures : {};
+      const account = await client.getAccountInfo(expectedSponsor, lastFinalizedBlock);
+      if (!signature || !(await Transaction.verifySignature(sponsored, signature, account))) {
+        throw new ClearanceError('SPONSOR_KEY_MISMATCH', 'The configured sponsor key does not authorize that Testnet account', 503);
+      }
+      signable = sponsored;
+    } else {
+      signable = builder.build();
+    }
 
     const finalized = await Transaction.signAndFinalize(signable, signer);
+    if (params.beforeBroadcast) {
+      await params.beforeBroadcast(createHash('sha256').update(Transaction.serializeBlockItem(finalized)).digest('hex'));
+    }
     const txHashObj = await client.sendTransaction(finalized);
     const txHash = txHashObj.toString();
 
@@ -1123,12 +1165,16 @@ export class ConcordiumLiveBridge {
         if (summary?.type !== TransactionSummaryType.AccountTransaction || summary.transactionType !== TransactionKindString.Update) {
           throw new ClearanceError('CONTRACT_EXECUTION_FAILED', `Transaction ${txHash} finalized without successful update`, 422);
         }
+        if (expectedSponsor && (!summary.sponsor || !AccountAddress.equals(summary.sponsor.sponsor, expectedSponsor))) {
+          throw new ClearanceError('SPONSOR_RECEIPT_MISMATCH', 'The finalized transaction reports a different fee payer', 502);
+        }
         const block = await client.getBlockInfo(blockHash);
         return {
           txHash,
           blockHash: blockHash.toString(),
           blockTime: block.blockSlotTime.toISOString(),
-          feeMicroCcd: summary.cost.toString(),
+          feeMicroCcd: (summary.sponsor?.cost.microCcdAmount ?? summary.cost).toString(),
+          feePayerAccount: (summary.sponsor?.sponsor ?? summary.sender).toString(),
           parameterHex: Parameter.toHexString(parameter),
           ccdscanUrl: `${this.ccdscanBaseUrl}/?dcount=1&dentity=transaction&dhash=${txHash}`,
         };

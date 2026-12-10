@@ -93,6 +93,15 @@ export function HostedTestnetPanel() {
     try {
       const res = await api.hostedTimeoutRefund();
       if (!res.ok || !res.data.run) throw new Error(res.data.message ?? 'Timeout refund failed');
+      if (res.data.run.state !== 'refunded') {
+        setNotice({
+          variant: res.data.run.state === 'processing' ? 'info' : 'error',
+          title: res.data.run.state === 'processing' ? 'Refund is awaiting finality' : 'Refund could not proceed',
+          detail: `Order #${res.data.run.orderId}. Refresh the refund status with the same action.`,
+        });
+        await refresh();
+        return;
+      }
       const link = typeof res.data.run.details.ccdscanUrl === 'string' ? res.data.run.details.ccdscanUrl : undefined;
       setNotice({
         variant: 'success',

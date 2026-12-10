@@ -60,6 +60,7 @@ export function DelegateAgentDialog({
   defaultDailyMinor = 200_000_000,
   onChanged,
   onCreated,
+  testnetPilot = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -67,14 +68,15 @@ export function DelegateAgentDialog({
   defaultPerTxMinor?: number;
   defaultDailyMinor?: number;
   onChanged: () => void;
-  onCreated?: (agent: SubAgentItem, txHash?: string) => void;
+  testnetPilot?: boolean;
+  onCreated?: (agent: Pick<SubAgentItem, 'handle' | 'chainNamespace' | 'badgeId'>, txHash?: string) => void;
 }) {
   const [chainType, setChainType] = useState<ChainOption>('evm-secp256k1');
   const [handle, setHandle] = useState('sub-agent-base-03');
   const [label, setLabel] = useState('Base Market Data Buyer');
   const [keyNonce, setKeyNonce] = useState(1);
   const [publicKeyHex, setPublicKeyHex] = useState(() =>
-    generateDeterministicKeyHex('evm-secp256k1', 'sub-agent-base-03', 1),
+    testnetPilot ? '' : generateDeterministicKeyHex('evm-secp256k1', 'sub-agent-base-03', 1),
   );
   const [cis8SignatureHex, setCis8SignatureHex] = useState<string | null>(null);
   const [derivedAddress, setDerivedAddress] = useState<string | null>(null);
@@ -95,7 +97,7 @@ export function DelegateAgentDialog({
   const keyRequestSeqRef = useRef(0);
   const wasOpenRef = useRef(false);
 
-  const chainNamespace = chainType === 'solana-ed25519' ? 'solana:devnet' : 'eip155:8453';
+  const chainNamespace = chainType === 'solana-ed25519' ? 'solana:devnet' : testnetPilot ? 'eip155:84532' : 'eip155:8453';
   const keyType = chainType === 'solana-ed25519' ? 'ed25519' : 'secp256k1-compressed';
   const expectedLength = chainType === 'solana-ed25519' ? 64 : 66;
   const cleanHandle = handle.replace(/^@/, '').trim();
@@ -163,12 +165,13 @@ export function DelegateAgentDialog({
       setError(null);
       setPerTxEur(Math.max(1, Math.round(defaultPerTxMinor / 1_000_000)));
       setDailyEur(Math.max(1, Math.round(defaultDailyMinor / 1_000_000)));
-      if (principalAccount && !cis8SignatureHex) {
+      if (!testnetPilot && principalAccount && !cis8SignatureHex) {
         void requestSignedKey(chainType, chainNamespace, cleanHandle || 'agent', keyNonce);
       }
     }
   }, [
     open,
+    testnetPilot,
     defaultPerTxMinor,
     defaultDailyMinor,
     principalAccount,
@@ -181,7 +184,7 @@ export function DelegateAgentDialog({
   ]);
 
   useEffect(() => {
-    if (!open || !isKeyValid) {
+    if (testnetPilot || !open || !isKeyValid) {
       setPreview(null);
       setPreviewLoading(false);
       return;
@@ -217,7 +220,7 @@ export function DelegateAgentDialog({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [open, principalAccount, chainNamespace, keyType, cleanKey, isKeyValid]);
+  }, [testnetPilot, open, principalAccount, chainNamespace, keyType, cleanKey, isKeyValid]);
 
   function handleChainChange(next: ChainOption) {
     setChainType(next);
@@ -235,6 +238,10 @@ export function DelegateAgentDialog({
     setKeyNonce(nextNonce);
     setCis8SignatureHex(null);
     setDerivedAddress(null);
+    if (testnetPilot) {
+      setPublicKeyHex('');
+      return;
+    }
     setPublicKeyHex(generateDeterministicKeyHex(next, nextHandle, nextNonce));
     void requestSignedKey(next, nextNamespace, nextHandle.replace(/^@/, '') || 'agent', nextNonce);
   }
@@ -286,6 +293,25 @@ export function DelegateAgentDialog({
     setBusy(true);
     setError(null);
     try {
+      if (testnetPilot) {
+        const res = await api.delegateHostedAgent({
+          handle: cleanHandle,
+          label: label.trim() || undefined,
+          chainType,
+          publicKeyHex: cleanKey,
+          perTxCapMinor: Math.round(perTxEur * 1_000_000),
+          dailyCapMinor: Math.round(dailyEur * 1_000_000),
+        });
+        if (!res.ok || !res.data.agent) {
+          setError({ title: res.data.code ?? `HTTP ${res.status}`, detail: res.data.message ?? 'Delegation did not finalize.' });
+          return;
+        }
+        setPublicKeyHex('');
+        onOpenChange(false);
+        onCreated?.({ handle: `@${res.data.agent.alias}`, chainNamespace: res.data.agent.namespace, badgeId: '' }, res.data.txHash);
+        onChanged();
+        return;
+      }
       const res = await api.createSubAgent({
         principalAccount,
         handle: cleanHandle,
@@ -321,10 +347,10 @@ export function DelegateAgentDialog({
           detail,
         });
       }
-    } catch {
+    } catch (err) {
       setError({
-        title: 'Network error',
-        detail: 'Could not reach the Clearance API to register the sub-agent.',
+        title: 'Delegation could not proceed',
+        detail: err instanceof Error ? err.message : 'Could not reach the Clearance API to register the sub-agent.',
       });
     } finally {
       setBusy(false);
@@ -337,7 +363,7 @@ export function DelegateAgentDialog({
         <DialogHeader>
           <div className="flex items-center gap-2">
             <Badge variant="outline" className="font-mono-tabular">
-              CIS-8 Delegation
+              {testnetPilot ? 'Swarm Delegation' : 'CIS-8 Delegation'}
             </Badge>
             <Badge variant="success" className="font-mono-tabular">
               â‚¬0.00 Gas
@@ -345,7 +371,9 @@ export function DelegateAgentDialog({
           </div>
           <DialogTitle className="mt-1">Delegate Cross-Chain Sub-Agent</DialogTitle>
           <DialogDescription>
-            Bind an external Base or Solana public key under this Principal&apos;s CIS-8004 badge and enforce per-transaction and 24-hour spending caps.
+            {testnetPilot
+              ? 'Paste a public key you control. The signed-in Testnet operator delegates it on the Concordium swarm contract with the limits below.'
+              : 'Bind an external Base or Solana public key under this principal’s CIS-8004 badge and enforce per-transaction and 24-hour spending caps.'}
           </DialogDescription>
         </DialogHeader>
 
@@ -362,7 +390,7 @@ export function DelegateAgentDialog({
               <span className="text-xs font-medium text-foreground">Target Chain &amp; Curve</span>
               <div>
                 <SegmentedControl
-                  items={CHAIN_ITEMS}
+                  items={testnetPilot ? [{ value: 'evm-secp256k1', label: 'Base Sepolia (eip155:84532)' }, { value: 'solana-ed25519', label: 'Solana (solana:devnet)' }] : CHAIN_ITEMS}
                   value={chainType}
                   onValueChange={handleChainChange}
                   ariaLabel="Target chain namespace"
@@ -409,7 +437,7 @@ export function DelegateAgentDialog({
                 <FieldLabel htmlFor="delegate-pubkey">
                   Public Key Hex ({keyType})
                 </FieldLabel>
-                <Button
+                {!testnetPilot && <Button
                   type="button"
                   variant="outline"
                   size="sm"
@@ -419,7 +447,7 @@ export function DelegateAgentDialog({
                 >
                   {!keyGenerating && <RefreshCw className="h-3 w-3" aria-hidden="true" />}
                   Generate Key
-                </Button>
+                </Button>}
               </div>
               <Input
                 id="delegate-pubkey"

@@ -1,4 +1,6 @@
-import { isIP } from 'node:net';
+import { lookup } from 'node:dns/promises';
+import { request as requestHttps } from 'node:https';
+import { BlockList, isIP } from 'node:net';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { ClearanceError, type ConcordiumLiveBridge, type TestnetTeurqDeployment } from '@clearance/sdk';
 import type { LiveCheckoutStore } from '../db/live-checkout.js';
@@ -89,28 +91,67 @@ export function checkWebhookTarget(raw: string): URL {
     throw new ClearanceError('INVALID_WEBHOOK_URL', 'Expected an absolute webhook URL', 400);
   }
   const host = url.hostname.replace(/^\[|\]$/g, '').toLowerCase();
-  const privateV4 = /^(?:0|10|127)\.|^169\.254\.|^172\.(?:1[6-9]|2\d|3[01])\.|^192\.168\./;
   if (url.protocol !== 'https:' || url.username || url.password || host === 'localhost' || host.endsWith('.localhost') ||
-      host.endsWith('.internal') || (isIP(host) === 4 && privateV4.test(host)) || (isIP(host) === 6 && /^(?:::1?|f[cd]|fe80)/.test(host))) {
+      host.endsWith('.internal') || (isIP(host) !== 0 && !publicAddress(host))) {
     throw new ClearanceError('INVALID_WEBHOOK_URL', 'Webhooks must target a public HTTPS endpoint', 400);
   }
   return url;
 }
 
-async function deliver(item: LiveWebhookOutboxRecord, fetchImpl: typeof fetch) {
-  try {
-    const response = await fetchImpl(checkWebhookTarget(item.target_url), {
+const privateNetworks = new BlockList();
+for (const [address, prefix] of [
+  ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8],
+  ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.168.0.0', 16],
+  ['198.18.0.0', 15], ['224.0.0.0', 4], ['240.0.0.0', 4],
+] as const) privateNetworks.addSubnet(address, prefix, 'ipv4');
+
+function publicAddress(address: string): boolean {
+  if (isIP(address) === 4) return !privateNetworks.check(address, 'ipv4');
+  // Global unicast addresses currently use 2000::/3.
+  return isIP(address) === 6 && /^[23]/.test(address);
+}
+
+async function deliverPublicWebhook(url: URL, headers: Record<string, string>, body: string) {
+  const host = url.hostname.replace(/^\[|\]$/g, '');
+  const family = isIP(host);
+  const resolved = family ? [{ address: host, family }] : await lookup(host, { all: true });
+  if (resolved.length === 0 || resolved.some(({ address }) => !publicAddress(address))) {
+    throw new ClearanceError('INVALID_WEBHOOK_URL', 'Webhook DNS resolved to a non-public address', 400);
+  }
+  // Connect to the exact address we checked and preserve hostname-based TLS validation.
+  const selected = resolved[0]!;
+  return new Promise<number>((resolve, reject) => {
+    const req = requestHttps({
+      hostname: selected.address,
+      port: url.port || 443,
+      path: url.pathname + url.search,
+      servername: family ? undefined : host,
       method: 'POST',
-      redirect: 'manual',
+      headers: { ...headers, Host: url.host },
       signal: AbortSignal.timeout(5_000),
-      headers: {
-        'Content-Type': 'application/json',
-        'Clearance-Event-Id': item.outbox_id,
-        'Clearance-Event-Type': item.event_type,
-      },
-      body: JSON.stringify({ id: item.outbox_id, type: item.event_type, createdAt: iso(item.created_at), data: item.payload }),
+    }, (response) => {
+      resolve(response.statusCode ?? 502);
+      response.destroy();
     });
-    return { ok: response.ok, statusCode: response.status, error: response.ok ? null : `HTTP ${response.status}` };
+    req.once('error', reject);
+    req.end(body);
+  });
+}
+
+async function deliver(item: LiveWebhookOutboxRecord, fetchImpl?: typeof fetch) {
+  try {
+    const target = checkWebhookTarget(item.target_url);
+    const headers = {
+      'Content-Type': 'application/json',
+      'Clearance-Event-Id': item.outbox_id,
+      'Clearance-Event-Type': item.event_type,
+    };
+    const body = JSON.stringify({ id: item.outbox_id, type: item.event_type, createdAt: iso(item.created_at), data: item.payload });
+    const statusCode = fetchImpl
+      ? (await fetchImpl(target, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(5_000), headers, body })).status
+      : await deliverPublicWebhook(target, headers, body);
+    const ok = statusCode >= 200 && statusCode < 300;
+    return { ok, statusCode, error: ok ? null : `HTTP ${statusCode}` };
   } catch (error) {
     return { ok: false, statusCode: null, error: error instanceof Error ? error.message.slice(0, 200) : 'Delivery failed' };
   }
@@ -122,7 +163,7 @@ export function registerLivePortalRoutes(
   liveChain: ConcordiumLiveBridge,
   authenticatedAccount: (req: FastifyRequest) => Promise<string>,
   status: LivePortalStatusSources,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl?: typeof fetch,
 ) {
   const noStore = { 'Cache-Control': 'no-store' };
 

@@ -12,6 +12,12 @@ The pilot exposes Treasury chain capabilities. The remaining settlement and host
 
 For authenticated wallet operations, apply the migrations in `apps/api/migrations/` in order from `001_clearance_schema.sql` through `010_live_operations_portal.sql`. Set `USE_POSTGRES=true`, `DATABASE_URL` for the live API role, and `CLEARANCE_WALLET_ORIGIN` to the exact origin. To enable signed Article 12 compliance dossier exports and automated SLA timeout refund relayer execution, also configure `CLEARANCE_DOSSIER_SIGNING_KEY_PEM`, `CLEARANCE_OPERATOR_ACCOUNT`, and `CLEARANCE_OPERATOR_SIGNING_KEY_HEX` as environment secrets. The API issues a 90-second challenge at `POST /api/v1/wallet/challenge` and exchanges a valid wallet signature at `POST /api/v1/wallet/session` for a 15-minute token.
 
+## Hosted Protocol 10 fee sponsorship
+
+On the Render Testnet service, set `CONCORDIUM_SPONSOR_ACCOUNT` to a funded Testnet account and `CONCORDIUM_SPONSOR_PRIVATE_KEY` to its 64-hex Ed25519 signing key. Set both as Render environment variables. The sponsor must be separate from the hosted operator. The Testnet seller can sponsor the operator's contract calls and pay directly for the seller's own calls. Hosted actions use the configured account only after testing its signature against the current on-chain credentials. Inspect `feePayerAccount` and `sponsorFeeMicroCcd` from `GET /api/v1/chain/tx/:txHash` after finalization.
+
+The service deploys from GitHub `main` while `CLEARANCE_NETWORK=testnet`. On an existing Render service, set the linked branch in Settings and add the two sponsor variables in Environment. Render requires values to be entered separately from a Blueprint's `sync: false` declarations.
+
 ## Register a Testnet agent key and badge
 
 The registry API requires the wallet settings above and both module pins. The current Concordium Testnet instances are:

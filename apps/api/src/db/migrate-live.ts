@@ -384,6 +384,37 @@ export const LIVE_MIGRATIONS: readonly LiveMigration[] = [
       CREATE INDEX IF NOT EXISTS hosted_agent_runs_created_idx ON cl_live.hosted_agent_runs (created_at DESC);
     `,
   },
+  {
+    id: '012_hosted_processing_and_delegations',
+    sql: `
+      ALTER TABLE cl_live.hosted_agent_runs DROP CONSTRAINT hosted_agent_runs_state_check;
+      ALTER TABLE cl_live.hosted_agent_runs ADD CONSTRAINT hosted_agent_runs_state_check
+        CHECK (state IN ('processing', 'pending_approval', 'released', 'refunded', 'blocked'));
+      UPDATE cl_live.hosted_agent_runs SET state = 'processing'
+        WHERE state = 'pending_approval' AND action <> 'solana-over-cap';
+      CREATE TABLE cl_live.hosted_delegations (
+        alias TEXT PRIMARY KEY,
+        public_key TEXT NOT NULL UNIQUE,
+        agent JSONB NOT NULL
+      );
+    `,
+  },
+  {
+    id: '013_upgrade_legacy_registry_submissions',
+    sql: `
+      ALTER TABLE cl_live.operation_steps
+        ADD COLUMN IF NOT EXISTS signer_nonce NUMERIC(20, 0) CHECK (signer_nonce BETWEEN 1 AND 18446744073709551615),
+        ADD COLUMN IF NOT EXISTS submission_expires_at TIMESTAMPTZ,
+        ADD COLUMN IF NOT EXISTS receipt JSONB CHECK (receipt IS NULL OR jsonb_typeof(receipt) = 'object');
+      ALTER TABLE cl_live.operation_steps DROP CONSTRAINT IF EXISTS operation_steps_state_check;
+      ALTER TABLE cl_live.operation_steps DROP CONSTRAINT IF EXISTS operation_steps_check;
+      ALTER TABLE cl_live.operation_steps ADD CONSTRAINT operation_steps_state_check
+        CHECK (state IN ('prepared', 'submitted', 'finalized_success', 'finalized_rejected', 'expired'));
+      CREATE UNIQUE INDEX IF NOT EXISTS live_signer_nonce_unique
+        ON cl_live.operation_steps (network, principal_account, signer_nonce)
+        WHERE signer_nonce IS NOT NULL AND state <> 'expired';
+    `,
+  },
 ];
 
 export async function runLiveMigrations(databaseUrl: string, existingPool?: Pool): Promise<string[]> {

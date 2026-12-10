@@ -1,6 +1,7 @@
 services:
   - type: web
     name: clearance-testnet
+    branch: main
     runtime: node
     plan: free
     buildCommand: npx --yes pnpm@11.8.0 install --frozen-lockfile && npx --yes pnpm@11.8.0 -r --workspace-concurrency=1 build
@@ -55,7 +56,7 @@ services:
         sync: false
       - key: CLEARANCE_SELLER_SIGNING_KEY_HEX
         sync: false
-      - key: CLEARANCE_BASE_TEST_SPONSOR_KEY_HEX
+      - key: CONCORDIUM_SPONSOR_ACCOUNT
         sync: false
-      - key: CLEARANCE_SOLANA_TEST_SPONSOR_KEY_HEX
+      - key: CONCORDIUM_SPONSOR_PRIVATE_KEY
         sync: false
