@@ -5,10 +5,12 @@ import { ClearanceError, type ConcordiumLiveBridge, type TestnetRegistryDeployme
 import { LiveCheckoutStore } from '../db/live-checkout.js';
 import { LiveEscrowOrderStore } from '../db/live-escrow-orders.js';
 import { LiveOperationStore } from '../db/live-operations.js';
+import { LiveReputationStore } from '../db/live-reputation.js';
 import { LiveTreasuryStore } from '../db/live-treasury.js';
 import { registerLiveCheckoutRoutes } from './live-checkout.js';
 import { registerLiveRegistryRoutes } from './live-registry.js';
 import { registerLiveEscrowRoutes } from './live-escrow.js';
+import { registerLiveReputationAndComplianceRoutes } from './live-reputation-compliance.js';
 import { registerLiveTreasuryRoutes } from './live-treasury.js';
 import { LiveSlaWatcher, type LiveSlaWatcherOptions } from '../workers/live-sla-watcher.js';
 
@@ -34,16 +36,18 @@ export function registerLiveWalletRoutes(
   registryDeployment?: TestnetRegistryDeployment,
   escrowDeployment?: { index: bigint; moduleReference: string },
   slaRefundRelayer?: Pick<LiveSlaWatcherOptions, 'submitRefund'>,
+  reputationIndex = 0n,
 ) {
   const pool = new Pool({ connectionString: config.databaseUrl, max: 5, connectionTimeoutMillis: 2000 });
   const operations = new LiveOperationStore(config.databaseUrl);
   const checkoutStore = new LiveCheckoutStore(config.databaseUrl);
+  const reputationStore = new LiveReputationStore(config.databaseUrl);
   const treasuryStore = new LiveTreasuryStore(config.databaseUrl);
   const escrowOrders = escrowDeployment ? new LiveEscrowOrderStore(config.databaseUrl) : null;
   let slaWatcher: LiveSlaWatcher | null = null;
   app.addHook('onClose', async () => {
     await slaWatcher?.stop();
-    await Promise.all([pool.end(), operations.close(), checkoutStore.close(), treasuryStore.close(), escrowOrders?.close()]);
+    await Promise.all([pool.end(), operations.close(), checkoutStore.close(), reputationStore.close(), treasuryStore.close(), escrowOrders?.close()]);
   });
 
   function checkOrigin(req: FastifyRequest) {
@@ -78,6 +82,10 @@ export function registerLiveWalletRoutes(
     cis8004: registryDeployment?.cis8004.index ?? 0n,
   });
   registerLiveTreasuryRoutes(app, treasuryStore, chain, authenticatedAccount, tokenDeployment, escrowOrders);
+  registerLiveReputationAndComplianceRoutes(app, reputationStore, escrowOrders, chain, authenticatedAccount, {
+    reputation: reputationIndex,
+    cis8004: registryDeployment?.cis8004.index ?? 0n,
+  });
   if (escrowDeployment && escrowOrders) {
     const token = tokenDeployment();
     const verifier = chain.escrowVerifier({ escrow: escrowDeployment, token });

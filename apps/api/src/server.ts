@@ -96,7 +96,7 @@ export function buildTestnetServer(config: AppConfig, webRoot?: string): Fastify
       cis8004: { index: config.contracts.cis8004, moduleReference: config.cis8004ModuleReference },
     } : undefined, config.escrowModuleReference ? {
       index: config.contracts.escrow, moduleReference: config.escrowModuleReference,
-    } : undefined);
+    } : undefined, undefined, config.contracts.reputation);
   }
   if (webRoot) {
     app.register(fastifyStatic, { root: webRoot, wildcard: false, index: false, dotfiles: 'deny' });
