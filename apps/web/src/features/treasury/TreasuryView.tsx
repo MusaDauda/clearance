@@ -242,7 +242,7 @@ export function TreasuryView({
           </h2>
           <p className="max-w-2xl text-xs text-muted-foreground">
             {liveFaucet
-              ? 'The connected wallet’s tEURQ and CCD balances use Concordium Testnet. Reserves, spend instruments, and sweep settings are sandbox data.'
+              ? 'Balances, safe-deposit escrow movements, and faucet mint receipts are read directly from Concordium Testnet.'
               : 'Track your institutional EURQ reserve, active CIS-2 tEURQ clearing balance, virtual department budgets, and real-time on-chain Concordium CCD balances.'}
           </p>
         </div>
@@ -279,7 +279,7 @@ export function TreasuryView({
               <Badge variant="outline">PLT Custodian</Badge>
             </div>
             <div data-slot="monetary-amount" className="font-serif-editorial text-2xl text-foreground">
-              {formatEurMinor(data?.balances.eurqPltReserveMinor ?? 138_920_500_000, 'EURQ')}
+              {formatEurMinor(Number(data?.balances.eurqPltReserveMinor ?? 0), 'EURQ')}
             </div>
             <div className="text-[11px] text-muted-foreground">
               Direct account-to-account institutional settlement reserve
@@ -297,12 +297,18 @@ export function TreasuryView({
               {liveFaucet
                 ? chainTeurq.data
                   ? formatEurMinor(Number(chainTeurq.data.balanceMinor), 'tEURQ')
-                  : walletAddress ? 'Balance unavailable' : 'Connect Testnet wallet'
-                : formatEurMinor(data?.balances.teurqCis2AvailableMinor ?? 10_000_000_000, 'tEURQ')}
+                  : data?.balances.teurqCis2AvailableMinor != null
+                    ? formatEurMinor(Number(data.balances.teurqCis2AvailableMinor), 'tEURQ')
+                    : walletAddress ? 'Balance unavailable' : 'Connect Testnet wallet'
+                : formatEurMinor(Number(data?.balances.teurqCis2AvailableMinor ?? 0), 'tEURQ')}
             </div>
             <div className="text-[11px] text-muted-foreground">
-              {liveFaucet ? 'Connected wallet balance at the latest finalized block' : (
-                <>Locked in active SLA escrows: {formatEurMinor(data?.balances.lockedEscrowMinor ?? 0)}</>
+              {liveFaucet ? (
+                chainTeurq.data
+                  ? 'Connected browser wallet balance at the latest finalized block'
+                  : 'Hosted Testnet clearing balance at the latest finalized block'
+              ) : (
+                <>Locked in active SLA escrows: {formatEurMinor(Number(data?.balances.lockedEscrowMinor ?? 0))}</>
               )}
             </div>
           </CardPanel>
@@ -315,7 +321,20 @@ export function TreasuryView({
               <Badge variant="info">€0.00 Agent Gas</Badge>
             </div>
             <div className="font-serif-editorial text-2xl text-foreground">
-              {data ? `${data.balances.sponsorRemainingCcd.toFixed(0)} CCD` : '20,000 CCD'}
+              {(() => {
+                const rawBalances = data?.balances as
+                  | (NonNullable<typeof data>['balances'] & { ccdBalanceMicro?: string | number | null })
+                  | undefined;
+                const ccdVal =
+                  typeof rawBalances?.sponsorRemainingCcd === 'number'
+                    ? rawBalances.sponsorRemainingCcd
+                    : rawBalances?.ccdBalanceMicro != null
+                      ? Number(rawBalances.ccdBalanceMicro) / 1_000_000
+                      : null;
+                return ccdVal !== null && Number.isFinite(ccdVal)
+                  ? `${ccdVal.toLocaleString('en-US', { maximumFractionDigits: 2 })} CCD`
+                  : '—';
+              })()}
             </div>
             <div className="text-[11px] text-muted-foreground">
               Covers all CIS-8, escrow lock, reveal, and 402 co-sign fees
@@ -502,10 +521,9 @@ export function TreasuryView({
       {/* Treasury Ledger Movements */}
       <Card>
         <CardHeader>
-          <CardTitle>{liveFaucet ? 'Verified Treasury Mint' : 'Treasury Ledger Movements'}</CardTitle>
+          <CardTitle>Treasury Ledger Movements</CardTitle>
           <CardDescription>
-            {liveFaucet ? 'The latest finalized top-up verified in this view.' :
-              'Chronological record of mints, safe-deposit locks, releases, and SLA timeout refunds'}
+            Chronological record of finalized Testnet mints, safe-deposit locks, releases, and SLA timeout refunds
           </CardDescription>
         </CardHeader>
         <Table>
@@ -534,7 +552,7 @@ export function TreasuryView({
                 </TableCell>
               </TableRow>
             )}
-            {(liveFaucet ? [] : data?.movements ?? []).map((mov) => (
+            {(data?.movements ?? []).map((mov) => (
               <TableRow key={mov.movementId}>
                 <TableCell>
                   <Badge variant={mov.direction === 'INFLOW' ? 'success' : 'outline'}>
@@ -545,11 +563,22 @@ export function TreasuryView({
                 <TableCell className="font-mono-tabular text-muted-foreground">{mov.rail}</TableCell>
                 <TableCell data-slot="monetary-amount">
                   {mov.direction === 'INFLOW' ? '+' : '-'}
-                  {formatEurMinor(mov.amountMinor, mov.currency)}
+                  {formatEurMinor(Number(mov.amountMinor), mov.currency)}
                 </TableCell>
                 <TableCell>{mov.status}</TableCell>
                 <TableCell className="font-mono-tabular text-muted-foreground">
-                  {mov.txHash ? shortHash(mov.txHash, 10, 8) : 'Pending'}
+                  {mov.txHash ? (
+                    <a
+                      className="underline"
+                      href={`https://testnet.ccdscan.io/?dcount=1&dentity=transaction&dhash=${mov.txHash}`}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {shortHash(mov.txHash, 10, 8)}
+                    </a>
+                  ) : (
+                    'Pending'
+                  )}
                 </TableCell>
               </TableRow>
             ))}

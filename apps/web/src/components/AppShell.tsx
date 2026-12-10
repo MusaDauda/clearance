@@ -128,15 +128,15 @@ export function AppShell({
   const principalItems: SelectOption<string>[] =
     telemetry?.principals.map((p) => ({
       value: p.principalAccount,
-      label: `${p.entityName.split(' ')[0]} · ${p.jurisdiction}`,
-    })) ?? [{ value: activePrincipal || 'default', label: 'Acme · GB' }];
+      label: p.jurisdiction ? `${p.entityName.split(' ')[0]} · ${p.jurisdiction}` : p.entityName,
+    })) ?? [{ value: activePrincipal || 'testnet', label: 'Concordium Testnet' }];
 
   const currentNav = FLAT_NAV.find((n) => n.path === route) ?? FLAT_NAV[0]!;
   const sponsorPct = telemetry
     ? Math.round(
         (telemetry.sponsorTank.remainingCcd / Math.max(1, telemetry.sponsorTank.capacityCcd)) * 100,
       )
-    : 100;
+    : 0;
 
   return (
     <div className="flex min-h-screen flex-col bg-background text-foreground lg:flex-row">
@@ -240,14 +240,14 @@ export function AppShell({
             <div className="flex items-center justify-between text-[11px]">
               <span className="text-muted-foreground">Clearing Pool</span>
               <span data-slot="monetary-amount" className="font-mono-tabular font-semibold text-foreground">
-                {telemetry ? formatEurMinor(telemetry.principal.teurqBalanceMinor, '') : '€10,000.00'}
+                {telemetry ? formatEurMinor(telemetry.principal.teurqBalanceMinor, '') : '—'}
               </span>
             </div>
             <div className="space-y-1.5 border-t border-border pt-2">
               <div className="flex items-center justify-between text-[10px]">
                 <span className="text-muted-foreground">Sponsor Tank</span>
                 <span className="font-mono-tabular text-foreground">
-                  {telemetry ? `${telemetry.sponsorTank.remainingCcd.toFixed(0)} CCD` : '20,000 CCD'}
+                  {telemetry ? `${telemetry.sponsorTank.remainingCcd.toFixed(0)} CCD` : '—'}
                 </span>
               </div>
               <Meter
@@ -264,7 +264,7 @@ export function AppShell({
             <div className="flex items-center justify-between text-[10px] text-muted-foreground">
               <span>Protocol 10</span>
               <span className="font-mono-tabular">
-                #{telemetry ? telemetry.latestBlockHeight.toLocaleString() : '0'} · {telemetry?.finalitySeconds ?? 2.2}s
+                {telemetry ? `#${telemetry.latestBlockHeight.toLocaleString()} · ${telemetry.finalitySeconds}s` : 'Concordium Testnet'}
               </span>
             </div>
           </div>

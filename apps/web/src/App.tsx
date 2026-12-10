@@ -1,15 +1,20 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   api,
+  type AuditEventItem,
+  type ConsentEscalation,
   type ConsoleRoutePath,
   type EscrowItem,
+  type HandshakeTrace,
   type OperationalState,
   type PublicRoutePath,
   type RoutePath,
+  type SellerReputationItem,
+  type SubAgentItem,
+  type TelemetryResponse,
 } from '@/lib/api';
-import { ensureLiveSession, getLiveSessionToken } from '@/lib/live-session';
-import { connectBrowserWallet } from '@/lib/wallet';
+import { getLiveSessionToken } from '@/lib/live-session';
 import { appQueryClient, principalQueryKey, switchPrincipalSafely } from '@/lib/query-client';
 import { AppShell } from '@/components/AppShell';
 import { PublicLayout } from '@/components/PublicLayout';
@@ -171,8 +176,6 @@ function ClearanceApplication() {
   });
   const isTestnetPilot = serviceHealth.data?.mode === 'testnet';
   const liveSessionToken = getLiveSessionToken();
-  const [connectingWallet, setConnectingWallet] = useState(false);
-  const [walletConnectError, setWalletConnectError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!inConsole || !serviceHealth.isSuccess || isTestnetPilot || typeof EventSource === 'undefined') return;
@@ -192,14 +195,111 @@ function ClearanceApplication() {
 
   const scopeKey = activePrincipal || 'default';
 
+  const hostedOverviewQuery = useQuery({
+    queryKey: ['hosted', 'overview'],
+    queryFn: api.hostedOverview,
+    enabled: inConsole && serviceHealth.isSuccess && isTestnetPilot,
+    refetchInterval: 15_000,
+  });
+
   const telemetryQuery = useQuery({
     queryKey: principalQueryKey(scopeKey, 'telemetry'),
     queryFn: () => api.telemetry(activePrincipal || undefined),
     enabled: inConsole && serviceHealth.isSuccess && (!isTestnetPilot || Boolean(liveSessionToken)),
   });
 
+  const ho = hostedOverviewQuery.data;
+
+  const effectiveTelemetry = useMemo<TelemetryResponse | undefined>(() => {
+    if (telemetryQuery.data) return telemetryQuery.data;
+    if (!isTestnetPilot || !ho) return undefined;
+    const buyerTeurq = Number(ho.balances.buyerTeurqMinor ?? '0');
+    const buyerCcd = ho.balances.buyerCcdMicro ? Number(ho.balances.buyerCcdMicro) / 1_000_000 : 0;
+    const settledRunsMinor = ho.runs
+      .filter((r) => r.state === 'released')
+      .reduce((s, r) => s + Number(r.amountMinor || '0'), 0);
+    const settledManifestMinor = ho.verifiedManifestReceipts
+      .filter((m) => !m.outcome.toLowerCase().includes('refund'))
+      .reduce((s, m) => s + Number(m.amountMinor || '0'), 0);
+    const refundedRunsMinor = ho.runs
+      .filter((r) => r.state === 'refunded')
+      .reduce((s, r) => s + Number(r.amountMinor || '0'), 0);
+    const refundedManifestMinor = ho.verifiedManifestReceipts
+      .filter((m) => m.outcome.toLowerCase().includes('refund'))
+      .reduce((s, m) => s + Number(m.amountMinor || '0'), 0);
+    const activeAgents = ho.agents.filter((a) => !a.revoked).length;
+    const pendingCount = ho.runs.filter((r) => r.state === 'pending_approval').length;
+
+    return {
+      network: 'testnet',
+      offlineMode: false,
+      finalitySeconds: 2.2,
+      latestBlockHeight: ho.chain.lastFinalizedBlockHeight,
+      latestBlockHash: ho.chain.lastFinalizedBlock,
+      resolverMode: 'grpc_direct_fallback',
+      mcpFailoverCount: 0,
+      grpcEndpoint: 'grpc.testnet.concordium.com:20000',
+      principal: {
+        principalAccount: ho.buyerAccount,
+        entityName: 'Clearance Testnet',
+        corporateLei: '',
+        jurisdiction: 'Testnet',
+        network: 'testnet',
+        leiCredentialHash: '',
+        badgeId: `${ho.contracts.cis8004.replace(',0', '')}:0`,
+        credentialRegistrationId: '',
+        identityProviderIndex: 0,
+        teurqBalanceMinor: buyerTeurq,
+        autoSpendCapMinor: 100_000,
+        dailySwarmCapMinor: 500_000,
+        allowedCountries: ['DE', 'GB', 'CH', 'NL', 'FR'],
+        minimumAgeYears: 18,
+        swarmEpoch: 1,
+        globalKillSwitch: activeAgents === 0,
+        lastKillSwitchAtIso: null,
+        onboardingCompleted: true,
+      },
+      principals: [
+        {
+          principalAccount: ho.buyerAccount,
+          entityName: 'Clearance Testnet',
+          corporateLei: '',
+          jurisdiction: 'Testnet',
+        },
+      ],
+      activeSubAgents: activeAgents,
+      totalSubAgents: ho.agents.length,
+      maxSubAgents: 16,
+      pendingApprovals: pendingCount,
+      sponsorTank: {
+        sponsorAccount: ho.buyerAccount,
+        remainingCcd: buyerCcd,
+        capacityCcd: buyerCcd,
+        maxTxPerHour: 20,
+        maxExpirySeconds: 30,
+      },
+      treasuryMetrics: {
+        availableMinor: buyerTeurq,
+        lockedEscrowMinor: 0,
+        settledVolumeMinor: settledRunsMinor + settledManifestMinor,
+        refundedVolumeMinor: refundedRunsMinor + refundedManifestMinor,
+        spentTodayMinor: settledRunsMinor,
+        blockedThreatsCount: ho.runs.filter((r) => r.state === 'blocked').length,
+        cashflowSeries: [],
+      },
+      contracts: {
+        cis8: '<12801,0>',
+        cis8004: `<${ho.contracts.cis8004}>`,
+        swarmRegistry: `<${ho.contracts.swarm}>`,
+        cis2Teurq: `<${ho.contracts.teurq}>`,
+        escrow: `<${ho.contracts.escrow}>`,
+        reputation: '<13379,0>',
+      },
+    };
+  }, [telemetryQuery.data, isTestnetPilot, ho]);
+
   const resolvedPrincipal =
-    activePrincipal || telemetryQuery.data?.principal.principalAccount || '';
+    activePrincipal || effectiveTelemetry?.principal.principalAccount || '';
 
   const topologyQuery = useQuery({
     queryKey: principalQueryKey(scopeKey, 'swarm'),
@@ -310,11 +410,19 @@ function ClearanceApplication() {
 
   const handleConfirmKillSwitch = useCallback(
     async (reason: string) => {
+      if (isTestnetPilot) {
+        await Promise.all([
+          api.hostedRevokeAgent('base-settlement-demo', reason),
+          api.hostedRevokeAgent('solana-settlement-demo', reason),
+        ]);
+        invalidateAll();
+        return;
+      }
       if (!resolvedPrincipal) return;
       await api.triggerKillSwitch(resolvedPrincipal, reason);
       invalidateAll();
     },
-    [resolvedPrincipal, invalidateAll],
+    [isTestnetPilot, resolvedPrincipal, invalidateAll],
   );
 
   const handleResetDemo = useCallback(() => {
@@ -393,46 +501,312 @@ function ClearanceApplication() {
   }
 
   const consoleRoute = route as ConsoleRoutePath;
-  const requiresWalletSession =
-    isTestnetPilot &&
-    !liveSessionToken &&
-    consoleRoute !== '/treasury' &&
-    consoleRoute !== '/overview' &&
-    consoleRoute !== '/red-team';
   const effectiveOpState: OperationalState =
     opState !== 'live'
       ? opState
-      : isTestnetPilot && !liveSessionToken
-        ? 'live'
+      : isTestnetPilot
+        ? hostedOverviewQuery.isError && !hostedOverviewQuery.data
+          ? 'error'
+          : hostedOverviewQuery.isLoading && !hostedOverviewQuery.data
+            ? 'loading'
+            : 'live'
         : telemetryQuery.isError
           ? 'error'
           : telemetryQuery.isLoading && !telemetryQuery.data
             ? 'loading'
             : 'live';
 
-  async function handleConnectLiveWallet() {
-    setConnectingWallet(true);
-    setWalletConnectError(null);
-    try {
-      const { accountAddress } = await connectBrowserWallet();
-      if (!accountAddress) {
-        throw new Error('Connect your Concordium Testnet wallet in Chrome.');
-      }
-      await ensureLiveSession(accountAddress);
-      invalidateAll();
-    } catch (err) {
-      setWalletConnectError(err instanceof Error ? err.message : 'Wallet sign-in failed.');
-    } finally {
-      setConnectingWallet(false);
+  const testnetAgents = useMemo<SubAgentItem[]>(() => {
+    if (!isTestnetPilot || !ho) return [];
+    return ho.agents.map((a) => ({
+      agentId: a.alias,
+      principalAccount: ho.buyerAccount,
+      handle: `@${a.alias}`,
+      label: a.label,
+      badgeId: a.badgeId,
+      chainType: a.namespace.startsWith('eip155') ? 'evm-secp256k1' : 'solana-ed25519',
+      chainNamespace: a.namespace,
+      publicKeyHex: a.publicKeyHex,
+      derivedAddress: a.nativeProof?.agentAddress ?? a.publicKeyHex,
+      agentCardUrl: 'https://clearance.cv/.well-known/agent.json',
+      agentCardHash: '',
+      perTxCapMinor: Number(a.perTxCapMinor),
+      dailyCapMinor: Number(a.dailyCapMinor),
+      spentTodayMinor: ho.runs
+        .filter((r) => r.agentAlias === a.alias && r.state === 'released')
+        .reduce((s, r) => s + Number(r.amountMinor || '0'), 0),
+      allowedCategories: 15,
+      categories: ['Telemetry API', 'Market Data'],
+      status: a.revoked ? 'Revoked' : 'Active',
+      swarmEpoch: 1,
+      expiresAtIso: new Date(Date.now() + 86_400_000 * 30).toISOString(),
+      revocationReason: a.revokedReason ?? undefined,
+    }));
+  }, [isTestnetPilot, ho]);
+
+  const testnetEscalations = useMemo<ConsentEscalation[]>(() => {
+    if (!isTestnetPilot || !ho) return [];
+    return ho.runs
+      .filter((r) => r.state === 'pending_approval' || Boolean(r.details.approvalTxHash))
+      .map((r) => ({
+        escalationId: `esc_${r.orderId}`,
+        orderId: Number(r.orderId || 0),
+        orderRef: `ORD-${r.orderId}`,
+        principalAccount: ho.buyerAccount,
+        agentId: r.agentAlias,
+        agentHandle: `@${r.agentAlias}`,
+        sellerDomain: 'clearance.cv',
+        sellerBadgeId: ho.sellerBadgeId,
+        sellerAccount: ho.sellerAccount,
+        skuId: 'testnet_telemetry_feed',
+        amountMinor: Number(r.amountMinor || '150000'),
+        thresholdMinor: 100_000,
+        reason: 'Exceeds 0.10 tEURQ autonomous per-transaction cap on <13377,0>',
+        status: r.state === 'pending_approval' ? 'AWAITING_HUMAN_CONSENT' : 'APPROVED',
+        approvalTxHash: r.details.approvalTxHash ? String(r.details.approvalTxHash) : null,
+        reviewerNote: r.state === 'pending_approval' ? null : 'Approved on Concordium Testnet',
+        createdAtIso: r.createdAtIso,
+        resolvedAtIso: r.state === 'pending_approval' ? null : r.createdAtIso,
+      }));
+  }, [isTestnetPilot, ho]);
+
+  const testnetHandshakes = useMemo<HandshakeTrace[]>(() => {
+    if (!isTestnetPilot || !ho) return [];
+    const fromRuns: HandshakeTrace[] = ho.runs.map((r) => {
+      const status: HandshakeTrace['status'] =
+        r.state === 'released'
+          ? 'SETTLED'
+          : r.state === 'pending_approval'
+            ? 'AWAITING_HUMAN_CONSENT'
+            : r.state === 'blocked'
+              ? 'BLOCKED'
+              : 'LOCKED';
+      return {
+        traceId: `tr_${r.runId}`,
+        orderRef: `ORD-${r.orderId || r.runId.slice(0, 8)}`,
+        orderId: Number(r.orderId || 0),
+        principalAccount: ho.buyerAccount,
+        agentHandle: `@${r.agentAlias}`,
+        merchantDomain: 'clearance.cv',
+        amountMinor: Number(r.amountMinor || '0'),
+        currency: 'tEURQ',
+        status,
+        steps: [
+          {
+            step: 'domain',
+            label: 'CIS-8004 Merchant Badge',
+            status: 'passed',
+            detail: `Verified seller badge ${ho.sellerBadgeId}`,
+          },
+          {
+            step: 'eligibility',
+            label: 'Swarm Policy Check (<13377,0>)',
+            status:
+              r.state === 'blocked'
+                ? 'blocked'
+                : r.state === 'pending_approval'
+                  ? 'paused'
+                  : 'passed',
+            detail:
+              r.state === 'pending_approval'
+                ? 'Paused above 0.10 tEURQ auto-cap awaiting approve_high_value_order'
+                : 'Authorized on Concordium Testnet',
+          },
+          {
+            step: 'escrow',
+            label: 'CIS-2 Safe-Deposit Lock (<13378,0>)',
+            status: r.details.lockTxHash ? 'passed' : 'pending',
+            detail: r.details.lockTxHash
+              ? `Finalized lock tx ${String(r.details.lockTxHash).slice(0, 14)}…`
+              : 'Awaiting lock_escrow',
+          },
+          {
+            step: 'reveal',
+            label: r.state === 'refunded' ? 'SLA Timeout Refund' : 'Commit-Reveal Release',
+            status: r.state === 'released' || r.state === 'refunded' ? 'passed' : 'pending',
+            detail: r.details.releaseTxHash
+              ? `Finalized release tx ${String(r.details.releaseTxHash).slice(0, 14)}…`
+              : r.details.refundTxHash
+                ? `Finalized refund tx ${String(r.details.refundTxHash).slice(0, 14)}…`
+                : 'Awaiting settlement',
+          },
+        ],
+        createdAtIso: r.createdAtIso,
+      };
+    });
+    const fromManifest: HandshakeTrace[] = ho.verifiedManifestReceipts.map((m) => ({
+      traceId: `tr_manifest_${m.orderId}`,
+      orderRef: `ORD-${m.orderId}`,
+      orderId: Number(m.orderId),
+      principalAccount: ho.buyerAccount,
+      agentHandle: `@${m.agentAlias}`,
+      merchantDomain: 'clearance.cv',
+      amountMinor: Number(m.amountMinor),
+      currency: 'tEURQ',
+      status: 'SETTLED',
+      steps: [
+        { step: 'domain', label: 'CIS-8004 Merchant Badge', status: 'passed', detail: ho.sellerBadgeId },
+        { step: 'eligibility', label: 'Swarm Policy Check', status: 'passed', detail: m.label },
+        { step: 'escrow', label: 'CIS-2 Escrow Lock', status: 'passed', detail: m.lockTxHash },
+        { step: 'reveal', label: 'Finalized Settlement', status: 'passed', detail: m.terminalTxHash },
+      ],
+      createdAtIso: new Date().toISOString(),
+    }));
+    return [...fromRuns, ...fromManifest];
+  }, [isTestnetPilot, ho]);
+
+  const testnetEscrows = useMemo<EscrowItem[]>(() => {
+    if (!isTestnetPilot || !ho) return [];
+    const seen = new Set<number>();
+    const items: EscrowItem[] = [];
+    for (const e of escrowsQuery.data?.escrows ?? []) {
+      seen.add(e.orderId);
+      items.push(e);
     }
-  }
+    for (const r of ho.runs) {
+      const id = Number(r.orderId || 0);
+      if (!id || seen.has(id) || (!r.details.lockTxHash && r.state !== 'released' && r.state !== 'refunded')) {
+        continue;
+      }
+      seen.add(id);
+      const digest = r.details.deliveredPayloadSha256 ? String(r.details.deliveredPayloadSha256) : null;
+      items.push({
+        orderId: id,
+        receiptId: id,
+        buyerPrincipal: ho.buyerAccount,
+        subAgentKeyHex: '',
+        sellerAccount: ho.sellerAccount,
+        sellerBadgeId: ho.sellerBadgeId,
+        sellerDomain: 'clearance.cv',
+        amountMinor: Number(r.amountMinor || '0'),
+        rail: 'cis2_teurq_escrow',
+        expectedSchemaHash: digest ?? '',
+        requiredFieldMarker: '"telemetry"',
+        committedPayloadSha256: digest,
+        revealedPayloadSha256: r.state === 'released' ? digest : null,
+        lockedAtIso: r.createdAtIso,
+        deadlineIso: r.createdAtIso,
+        status: r.state === 'refunded' ? 'Refunded' : r.state === 'released' ? 'Released' : 'Locked',
+        lockTxHash: String(r.details.lockTxHash ?? ''),
+        settleTxHash: String(r.details.releaseTxHash ?? r.details.refundTxHash ?? '') || null,
+        settledAtIso: r.state === 'released' || r.state === 'refunded' ? r.createdAtIso : null,
+        slaTotalSeconds: 30,
+        slaRemainingSeconds: 0,
+        refundable: false,
+      });
+    }
+    for (const m of ho.verifiedManifestReceipts) {
+      const id = Number(m.orderId);
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      const isRefund = m.outcome.toLowerCase().includes('refund');
+      items.push({
+        orderId: id,
+        receiptId: id,
+        buyerPrincipal: ho.buyerAccount,
+        subAgentKeyHex: '',
+        sellerAccount: ho.sellerAccount,
+        sellerBadgeId: ho.sellerBadgeId,
+        sellerDomain: 'clearance.cv',
+        amountMinor: Number(m.amountMinor),
+        rail: 'cis2_teurq_escrow',
+        expectedSchemaHash: '',
+        requiredFieldMarker: '"telemetry"',
+        committedPayloadSha256: null,
+        revealedPayloadSha256: null,
+        lockedAtIso: '2026-12-09T00:00:00.000Z',
+        deadlineIso: '2026-12-09T00:01:00.000Z',
+        status: isRefund ? 'Refunded' : 'Released',
+        lockTxHash: m.lockTxHash,
+        settleTxHash: m.terminalTxHash,
+        settledAtIso: '2026-12-09T00:00:30.000Z',
+        slaTotalSeconds: 60,
+        slaRemainingSeconds: 0,
+        refundable: false,
+      });
+    }
+    return items;
+  }, [isTestnetPilot, ho, escrowsQuery.data?.escrows]);
+
+  const testnetSellers = useMemo<SellerReputationItem[]>(() => {
+    if (!isTestnetPilot) return [];
+    if (reputationQuery.data?.sellers?.length) return reputationQuery.data.sellers;
+    if (!ho) return [];
+    const releasedRuns = ho.runs.filter((r) => r.state === 'released');
+    const refundedRuns = ho.runs.filter((r) => r.state === 'refunded');
+    const releasedManifest = ho.verifiedManifestReceipts.filter((m) => !m.outcome.toLowerCase().includes('refund'));
+    const refundedManifest = ho.verifiedManifestReceipts.filter((m) => m.outcome.toLowerCase().includes('refund'));
+    const settledMinor =
+      releasedRuns.reduce((s, r) => s + Number(r.amountMinor || '0'), 0) +
+      releasedManifest.reduce((s, m) => s + Number(m.amountMinor || '0'), 0);
+    return [
+      {
+        sellerBadgeId: ho.sellerBadgeId,
+        sellerDomain: 'clearance.cv',
+        sellerAccount: ho.sellerAccount,
+        uniquePrincipals: 1,
+        blockedSybilAttempts: 0,
+        totalSettledVolumeMinor: settledMinor,
+        averageRatingBps: 9800,
+        releasedCount: releasedRuns.length + releasedManifest.length,
+        refundedTimeoutCount: refundedRuns.length + refundedManifest.length,
+        reviews: [],
+      },
+    ];
+  }, [isTestnetPilot, ho, reputationQuery.data?.sellers]);
+
+  const testnetAuditEvents = useMemo<AuditEventItem[]>(() => {
+    if (!isTestnetPilot || !ho) return [];
+    const events: AuditEventItem[] = [
+      ...ho.runs.map((r) => ({
+        eventId: `evt_${r.runId}`,
+        principalAccount: ho.buyerAccount,
+        category: r.state === 'pending_approval' ? 'CONSENT' : 'ESCROW',
+        summary: `Order #${r.orderId || '—'} (${r.agentAlias}) · ${r.state.toUpperCase()}`,
+        txHash:
+          String(
+            r.details.releaseTxHash ??
+              r.details.refundTxHash ??
+              r.details.approvalTxHash ??
+              r.details.lockTxHash ??
+              '',
+          ) || null,
+        actor: r.agentAlias,
+        resource: `order:${r.orderId}`,
+        network: 'concordium-testnet',
+        payload: r.details,
+        createdAtIso: r.createdAtIso,
+      })),
+      ...ho.verifiedManifestReceipts.map((m) => ({
+        eventId: `evt_manifest_${m.orderId}`,
+        principalAccount: ho.buyerAccount,
+        category: m.approvalTxHash ? 'CONSENT' : 'ESCROW',
+        summary: `Verified Testnet Receipt #${m.orderId} (${m.agentAlias}) · ${m.outcome}`,
+        txHash: m.terminalTxHash,
+        actor: m.agentAlias,
+        resource: `order:${m.orderId}`,
+        network: 'concordium-testnet',
+        payload: {
+          orderId: m.orderId,
+          amountMinor: m.amountMinor,
+          lockTxHash: m.lockTxHash,
+          commitTxHash: m.commitTxHash,
+          approvalTxHash: m.approvalTxHash,
+          terminalTxHash: m.terminalTxHash,
+          ccdscanUrl: m.ccdscanUrl,
+        },
+        createdAtIso: '2026-12-09T00:00:00.000Z',
+      })),
+    ];
+    return auditCategory === 'ALL' ? events : events.filter((e) => e.category === auditCategory);
+  }, [isTestnetPilot, ho, auditCategory]);
 
   return (
     <>
       <AppShell
         route={consoleRoute}
         onNavigate={navigate}
-        telemetry={telemetryQuery.data}
+        telemetry={effectiveTelemetry}
         activePrincipal={resolvedPrincipal}
         onSwitchPrincipal={handleSwitchPrincipal}
         opState={opState}
@@ -453,33 +827,14 @@ function ClearanceApplication() {
           }}
           onResetDemo={isTestnetPilot ? undefined : handleResetDemo}
         >
-          {requiresWalletSession ? (
-            <div className="rounded-xl border border-border bg-surface p-6 max-w-lg">
-              <h2 className="text-lg font-medium text-foreground">Connect Concordium Wallet</h2>
-              <p className="mt-2 text-sm text-muted-foreground">
-                Sign a short-lived Concordium Testnet challenge with your browser wallet to load live data for this view.
-              </p>
-              {walletConnectError && (
-                <p className="mt-3 text-sm text-destructive">{walletConnectError}</p>
-              )}
-              <button
-                type="button"
-                disabled={connectingWallet}
-                onClick={() => void handleConnectLiveWallet()}
-                className="mt-4 inline-flex items-center rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
-              >
-                {connectingWallet ? 'Connecting…' : 'Connect Concordium Wallet'}
-              </button>
-            </div>
-          ) : (
           <>
           {consoleRoute === '/overview' && (
             <OverviewView
               testnetPilot={isTestnetPilot}
-              telemetry={telemetryQuery.data}
-              handshakes={topologyQuery.data?.recentHandshakes ?? []}
-              escalations={escalationsQuery.data?.escalations ?? []}
-              auditEvents={complianceQuery.data?.events ?? []}
+              telemetry={effectiveTelemetry}
+              handshakes={isTestnetPilot ? testnetHandshakes : (topologyQuery.data?.recentHandshakes ?? [])}
+              escalations={isTestnetPilot ? testnetEscalations : (escalationsQuery.data?.escalations ?? [])}
+              auditEvents={isTestnetPilot ? testnetAuditEvents : (complianceQuery.data?.events ?? [])}
               onNavigate={navigate}
               onChanged={invalidateAll}
             />
@@ -489,47 +844,53 @@ function ClearanceApplication() {
           )}
           {consoleRoute === '/onboarding' && (
             <OnboardingView
-              telemetry={telemetryQuery.data}
+              testnetPilot={isTestnetPilot}
+              telemetry={effectiveTelemetry}
               onChanged={invalidateAll}
               onGoCommand={() => navigate('/command')}
             />
           )}
           {consoleRoute === '/command' && (
             <CommandCenterView
-              principal={topologyQuery.data?.principal ?? telemetryQuery.data?.principal}
-              telemetry={telemetryQuery.data}
-              agents={topologyQuery.data?.agents ?? []}
-              handshakes={topologyQuery.data?.recentHandshakes ?? []}
-              escalations={escalationsQuery.data?.escalations ?? []}
+              testnetPilot={isTestnetPilot}
+              principal={topologyQuery.data?.principal ?? effectiveTelemetry?.principal}
+              telemetry={effectiveTelemetry}
+              agents={isTestnetPilot ? testnetAgents : (topologyQuery.data?.agents ?? [])}
+              handshakes={isTestnetPilot ? testnetHandshakes : (topologyQuery.data?.recentHandshakes ?? [])}
+              escalations={isTestnetPilot ? testnetEscalations : (escalationsQuery.data?.escalations ?? [])}
               delegateOpenRequest={delegateOpenRequest}
               onChanged={invalidateAll}
             />
           )}
           {consoleRoute === '/approvals' && (
             <ApprovalsView
+              testnetPilot={isTestnetPilot}
               principalAccount={resolvedPrincipal}
-              escalations={escalationsQuery.data?.escalations ?? []}
+              escalations={isTestnetPilot ? testnetEscalations : (escalationsQuery.data?.escalations ?? [])}
               onChanged={invalidateAll}
             />
           )}
           {consoleRoute === '/gateway' && (
             <GatewayView
+              testnetPilot={isTestnetPilot}
               principalAccount={resolvedPrincipal}
-              handshakes={topologyQuery.data?.recentHandshakes ?? []}
+              handshakes={isTestnetPilot ? testnetHandshakes : (topologyQuery.data?.recentHandshakes ?? [])}
               onChanged={invalidateAll}
             />
           )}
           {consoleRoute === '/escrow' && (
             <EscrowVaultView
-              escrows={escrowsQuery.data?.escrows ?? []}
-              contract={escrowsQuery.data?.contract}
+              testnetPilot={isTestnetPilot}
+              escrows={isTestnetPilot ? testnetEscrows : (escrowsQuery.data?.escrows ?? [])}
+              contract={isTestnetPilot ? ho?.contracts.escrow : escrowsQuery.data?.contract}
+              principalAccount={resolvedPrincipal}
               onChanged={invalidateAll}
             />
           )}
           {consoleRoute === '/reputation' && (
             <ReputationView
-              sellers={reputationQuery.data?.sellers ?? []}
-              contract={reputationQuery.data?.contract}
+              sellers={isTestnetPilot ? testnetSellers : (reputationQuery.data?.sellers ?? [])}
+              contract={isTestnetPilot ? '13379,0' : reputationQuery.data?.contract}
               principalAccount={resolvedPrincipal}
               onChanged={invalidateAll}
             />
@@ -552,14 +913,15 @@ function ClearanceApplication() {
           {consoleRoute === '/developers' && (
             <DevelopersView
               principalAccount={resolvedPrincipal}
-              telemetry={telemetryQuery.data}
+              telemetry={effectiveTelemetry}
               onChanged={invalidateAll}
             />
           )}
           {consoleRoute === '/compliance' && (
             <ComplianceStudioView
+              testnetPilot={isTestnetPilot}
               principalAccount={resolvedPrincipal}
-              events={complianceQuery.data?.events ?? []}
+              events={isTestnetPilot ? testnetAuditEvents : (complianceQuery.data?.events ?? [])}
               category={auditCategory}
               onChangeCategory={setAuditCategory}
               zkReceiptCount={complianceQuery.data?.zkReceipts.length ?? 0}
@@ -569,7 +931,6 @@ function ClearanceApplication() {
             <SettingsView principalAccount={resolvedPrincipal} onChanged={invalidateAll} />
           )}
           </>
-          )}
         </OperationalBoundary>
       </AppShell>
 

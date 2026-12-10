@@ -205,6 +205,11 @@ export function registerLivePortalRoutes(
     return reply.headers(noStore).send({ deliveries: (await store.listWebhooks(account)).map(serializeWebhook) });
   });
 
+  app.get('/api/v1/developers/logs', async (req, reply) => {
+    await authenticatedAccount(req);
+    return reply.headers(noStore).send({ logs: [] });
+  });
+
   app.post<{ Body: { targetUrl?: unknown; eventType?: unknown } }>('/api/v1/developers/webhooks', { bodyLimit: 4096 }, async (req, reply) => {
     const account = await authenticatedAccount(req);
     const targetUrl = checkWebhookTarget(text(req.body?.targetUrl, 'targetUrl', 2048)!).toString();

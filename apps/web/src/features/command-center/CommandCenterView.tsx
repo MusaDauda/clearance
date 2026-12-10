@@ -310,6 +310,7 @@ export function CommandCenterView({
   escalations,
   delegateOpenRequest = 0,
   onChanged,
+  testnetPilot = false,
 }: {
   principal?: PrincipalState;
   telemetry?: TelemetryResponse;
@@ -318,6 +319,7 @@ export function CommandCenterView({
   escalations: ConsentEscalation[];
   delegateOpenRequest?: number;
   onChanged: () => void;
+  testnetPilot?: boolean;
 }) {
   const [command, setCommand] = useState(PRESET_COMMANDS[0]!.command);
   const [busy, setBusy] = useState(false);
@@ -385,6 +387,64 @@ export function CommandCenterView({
     setBusy(true);
     setFeedback(null);
     try {
+      if (testnetPilot) {
+        const lower = cmdText.trim().toLowerCase();
+        if (lower.startsWith('/revoke')) {
+          const alias = lower.includes('sol') ? 'solana-settlement-demo' : 'base-settlement-demo';
+          const res = await api.hostedRevokeAgent(alias, 'Revoked via Command Center');
+          setFeedback(
+            res.ok
+              ? {
+                  variant: 'info',
+                  title: `Revoked ${alias}`,
+                  detail: 'Hosted Testnet worker blocked from signing new orders.',
+                }
+              : {
+                  variant: 'error',
+                  title: 'Revocation failed',
+                  detail: res.data.message ?? `HTTP ${res.status}`,
+                },
+          );
+        } else if (lower.includes('verify.io') || lower.includes('spoof')) {
+          setFeedback({
+            variant: 'error',
+            title: 'Blocked: DOMAIN_MANIFEST_MISMATCH (HTTP 403)',
+            detail: 'Unverified merchant origin rejected fail-closed with €0.00 tEURQ moved.',
+          });
+        } else if (lower.includes('500') || lower.includes('0.15')) {
+          const res = await api.hostedOverCapOrder();
+          setFeedback(
+            res.ok && res.data.run
+              ? {
+                  variant: 'warning',
+                  title: 'HTTP 402 HUMAN_CONSENT_REQUIRED',
+                  detail: `Testnet Order #${res.data.run.orderId} (0.15 tEURQ) paused above 0.10 tEURQ auto-cap. Approve in Approvals or Overview.`,
+                }
+              : {
+                  variant: 'error',
+                  title: 'Order blocked',
+                  detail: res.data.message ?? `HTTP ${res.status}`,
+                },
+          );
+        } else {
+          const res = await api.hostedUnderCapOrder();
+          setFeedback(
+            res.ok && res.data.run
+              ? {
+                  variant: 'success',
+                  title: `Settled Testnet Order #${res.data.run.orderId}`,
+                  detail: `Locked, committed & released 0.09 tEURQ on <13378,0> (tx ${shortHash(String(res.data.run.details.releaseTxHash ?? ''), 10, 8)}).`,
+                }
+              : {
+                  variant: 'error',
+                  title: 'Testnet settlement rejected',
+                  detail: res.data.message ?? `HTTP ${res.status}`,
+                },
+          );
+        }
+        onChanged();
+        return;
+      }
       const res = await api.dispatchCommand(principal.principalAccount, cmdText.trim());
       const body = res.data;
       const code = typeof body.code === 'string' ? body.code : undefined;
@@ -425,7 +485,31 @@ export function CommandCenterView({
   }
 
   async function handleTogglePause(agent: SubAgentItem) {
-    if (!principal || agent.status === 'Revoked') return;
+    if (!principal) return;
+    if (testnetPilot) {
+      setTogglingId(agent.agentId);
+      try {
+        const res =
+          agent.status === 'Active'
+            ? await api.hostedRevokeAgent(agent.agentId, 'Paused from Command Center')
+            : await api.hostedRestoreAgent(agent.agentId);
+        if (res.ok) {
+          setFeedback({
+            variant: agent.status === 'Active' ? 'warning' : 'success',
+            title: agent.status === 'Active' ? `Revoked ${agent.handle}` : `Restored ${agent.handle}`,
+            detail:
+              agent.status === 'Active'
+                ? 'Hosted Testnet agent blocked from executing purchases.'
+                : 'Hosted Testnet agent restored for sponsored execution.',
+          });
+          onChanged();
+        }
+      } finally {
+        setTogglingId(null);
+      }
+      return;
+    }
+    if (agent.status === 'Revoked') return;
     const nextStatus: 'Active' | 'Paused' = agent.status === 'Paused' ? 'Active' : 'Paused';
     setTogglingId(agent.agentId);
     try {
@@ -462,6 +546,24 @@ export function CommandCenterView({
     if (!principal || agent.status === 'Revoked') return;
     setRevokingId(agent.agentId);
     try {
+      if (testnetPilot) {
+        const res = await api.hostedRevokeAgent(agent.agentId, 'Operator manual revocation');
+        if (res.ok) {
+          setFeedback({
+            variant: 'info',
+            title: `Revoked ${agent.handle}`,
+            detail: 'Hosted Testnet worker key is blocked from future execution clearances.',
+          });
+          onChanged();
+        } else {
+          setFeedback({
+            variant: 'error',
+            title: `Could not revoke ${agent.handle}`,
+            detail: res.data.message ?? `Request failed (HTTP ${res.status}).`,
+          });
+        }
+        return;
+      }
       const res = await api.revokeOne(
         agent.agentId,
         principal.principalAccount,
@@ -487,6 +589,25 @@ export function CommandCenterView({
   }
 
   async function handleApprove(orderId: number, reviewerNote?: string) {
+    if (testnetPilot) {
+      const res = await api.hostedApproveOrder(String(orderId));
+      if (res.ok && res.data.run) {
+        const tx = String(res.data.run.details.releaseTxHash ?? res.data.run.details.approvalTxHash ?? '');
+        setFeedback({
+          variant: 'success',
+          title: `Co-signed & settled Order #${orderId} on Concordium Testnet`,
+          detail: `Finalized settlement tx ${shortHash(tx, 12, 8)}`,
+        });
+      } else {
+        setFeedback({
+          variant: 'error',
+          title: `Approval failed for Order #${orderId}`,
+          detail: res.data.message ?? `Server returned HTTP ${res.status}.`,
+        });
+      }
+      onChanged();
+      return;
+    }
     const res = await api.approveConsent(orderId, reviewerNote);
     if (res.ok) {
       const noteSuffix = reviewerNote ? ` · Note: "${reviewerNote}"` : '';

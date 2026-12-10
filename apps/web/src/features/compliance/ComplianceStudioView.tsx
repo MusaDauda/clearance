@@ -128,12 +128,14 @@ export function ComplianceStudioView({
   category,
   onChangeCategory,
   zkReceiptCount,
+  testnetPilot = false,
 }: {
   principalAccount: string;
   events: AuditEventItem[];
   category: string;
   onChangeCategory: (next: string) => void;
   zkReceiptCount: number;
+  testnetPilot?: boolean;
 }) {
   const [busy, setBusy] = useState<'export' | 'verify' | 'tamper' | null>(null);
   const [exportedBundle, setExportedBundle] = useState<Record<string, unknown> | null>(null);
@@ -197,15 +199,50 @@ export function ComplianceStudioView({
     }
   }
 
+  async function fetchFreshDossier() {
+    if (testnetPilot) {
+      const hosted = await api.hostedExportDossier();
+      if (hosted.ok && hosted.data.bundle) {
+        return {
+          bundle: hosted.data.bundle,
+          pdfByteLength: hosted.data.pdfByteLength ?? 0,
+        };
+      }
+    }
+    if (!principalAccount) {
+      const hosted = await api.hostedExportDossier();
+      if (hosted.ok && hosted.data.bundle) {
+        return {
+          bundle: hosted.data.bundle,
+          pdfByteLength: hosted.data.pdfByteLength ?? 0,
+        };
+      }
+      return null;
+    }
+    const res = await api.exportDossier(principalAccount);
+    if (res.ok) {
+      return { bundle: res.data.bundle, pdfByteLength: res.data.pdfByteLength };
+    }
+    if (res.status === 401 || res.status === 404) {
+      const hosted = await api.hostedExportDossier();
+      if (hosted.ok && hosted.data.bundle) {
+        return {
+          bundle: hosted.data.bundle,
+          pdfByteLength: hosted.data.pdfByteLength ?? 0,
+        };
+      }
+    }
+    return null;
+  }
+
   async function handleExportJson() {
-    if (!principalAccount) return;
     setBusy('export');
     setVerifyNotice(null);
     try {
-      const res = await api.exportDossier(principalAccount);
-      if (res.ok) {
-        setExportedBundle(res.data.bundle);
-        const blob = new Blob([JSON.stringify(res.data.bundle, null, 2)], {
+      const exported = await fetchFreshDossier();
+      if (exported) {
+        setExportedBundle(exported.bundle);
+        const blob = new Blob([JSON.stringify(exported.bundle, null, 2)], {
           type: 'application/json',
         });
         const url = URL.createObjectURL(blob);
@@ -217,7 +254,13 @@ export function ComplianceStudioView({
         setVerifyNotice({
           variant: 'success',
           title: 'Signed Article 12 JSON dossier exported',
-          detail: `Ed25519 + RFC 8785 canonical bundle ready for offline verification (PDF size: ${res.data.pdfByteLength.toLocaleString()} bytes).`,
+          detail: `Ed25519 + RFC 8785 canonical bundle ready for offline verification (PDF size: ${exported.pdfByteLength.toLocaleString()} bytes).`,
+        });
+      } else {
+        setVerifyNotice({
+          variant: 'error',
+          title: 'Dossier export unavailable',
+          detail: 'Could not generate a signed Article 12 dossier bundle.',
         });
       }
     } catch (err) {
@@ -235,10 +278,10 @@ export function ComplianceStudioView({
     setBusy(tamper ? 'tamper' : 'verify');
     try {
       let target = exportedBundle;
-      if (!target && principalAccount) {
-        const fresh = await api.exportDossier(principalAccount);
-        if (fresh.ok) {
-          target = fresh.data.bundle;
+      if (!target) {
+        const fresh = await fetchFreshDossier();
+        if (fresh) {
+          target = fresh.bundle;
           setExportedBundle(target);
         }
       }

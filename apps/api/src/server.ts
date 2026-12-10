@@ -85,6 +85,8 @@ export function buildTestnetServer(config: AppConfig, webRoot?: string): Fastify
   registerChainReadRoutes(app, { config, liveChain });
   registerLiveHostedAgentRoutes(app, liveChain, {
     databaseUrl: config.databaseUrl,
+    walletOrigin: config.walletOrigin,
+    genesisHash: config.genesisHash,
     operatorAccount: config.operatorAccount,
     operatorSigningKeyHex: config.operatorSigningKeyHex,
     sellerAccount: config.sellerAccount,

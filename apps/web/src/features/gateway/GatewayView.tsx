@@ -35,14 +35,17 @@ export function GatewayView({
   principalAccount,
   handshakes,
   onChanged,
+  testnetPilot = false,
 }: {
   principalAccount: string;
   handshakes: HandshakeTrace[];
   onChanged: () => void;
+  testnetPilot?: boolean;
 }) {
   const merchantsQuery = useQuery({
     queryKey: ['global', 'merchants-catalog'],
     queryFn: () => api.merchants(),
+    enabled: !testnetPilot,
   });
 
   const [selectedTrace, setSelectedTrace] = useState<HandshakeTrace | null>(null);
@@ -73,6 +76,37 @@ export function GatewayView({
     setOrderBusy(true);
     try {
       const amountMinor = Math.round(Number(orderEur) * 1_000_000);
+      if (testnetPilot) {
+        if (amountMinor > 100_000) {
+          const res = await api.hostedOverCapOrder();
+          if (res.ok && res.data.run) {
+            setOrderNotice({
+              variant: 'warning',
+              text: `Order #${res.data.run.orderId} exceeds the €0.10 Testnet auto-cap and is held in Approvals for human co-sign.`,
+            });
+          } else {
+            setOrderNotice({
+              variant: 'error',
+              text: res.data.message ?? 'Blocked by Concordium Testnet spending policy.',
+            });
+          }
+        } else {
+          const res = await api.hostedUnderCapOrder();
+          if (res.ok && res.data.run) {
+            setOrderNotice({
+              variant: 'success',
+              text: `Order #${res.data.run.orderId} settled on Concordium Testnet (0.09 tEURQ locked, committed, and released to seller).`,
+            });
+          } else {
+            setOrderNotice({
+              variant: 'error',
+              text: res.data.message ?? 'Testnet escrow settlement failed.',
+            });
+          }
+        }
+        onChanged();
+        return;
+      }
       const res = await api.checkout({
         ...(principalAccount ? { principalAccount } : {}),
         agentId: 'sub-agent-base-01',
@@ -82,14 +116,17 @@ export function GatewayView({
         autoCompleteReveal: true,
       });
       if (res.status === 200) {
+        const isSettled = res.data.status !== 'authorized';
         setOrderNotice({
           variant: 'success',
-          text: `Settled €${Number(orderEur).toFixed(2)} order with ${orderDomain} after domain verification and SHA-256 payload reveal.`,
+          text: isSettled
+            ? `Settled €${Number(orderEur).toFixed(2)} order with ${orderDomain} after domain verification and SHA-256 payload reveal.`
+            : `Authorized €${Number(orderEur).toFixed(2)} order with ${orderDomain}. Proceed to Escrow Vault to lock funds.`,
         });
-      } else if (res.status === 402) {
+      } else if (res.status === 402 || res.status === 202) {
         setOrderNotice({
           variant: 'warning',
-          text: `Order above automatic cap paused safely with HTTP 402 HUMAN_CONSENT_REQUIRED. Open Approvals to co-sign.`,
+          text: `Order above automatic cap paused safely (${res.status}). Open Approvals to co-sign.`,
         });
       } else {
         const msg = typeof res.data.message === 'string' ? res.data.message : 'Blocked by domain firewall.';

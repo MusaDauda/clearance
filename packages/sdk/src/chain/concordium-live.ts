@@ -1096,6 +1096,9 @@ export class ConcordiumLiveBridge {
 
     const { nonce } = await client.getNextAccountNonce(sender);
     const expiry = TransactionExpiry.fromDate(new Date(Math.max(Date.now(), blockSlotTime.getTime()) + 30_000));
+    const maxEnergy = params.energyLimit ?? 12_000n;
+    const neededEnergy = sim.usedEnergy.value + 1_500n;
+    const energy = neededEnergy < 4_000n ? 4_000n : neededEnergy > maxEnergy ? maxEnergy : neededEnergy;
     const signable = Transaction.updateContract(
       {
         amount: CcdAmount.zero(),
@@ -1103,7 +1106,7 @@ export class ConcordiumLiveBridge {
         receiveName,
         message: parameter,
       },
-      Energy.create(params.energyLimit ?? 15_000n),
+      Energy.create(energy),
     )
       .addMetadata({ sender, nonce, expiry })
       .build();

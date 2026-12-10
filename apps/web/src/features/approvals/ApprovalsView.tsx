@@ -15,14 +15,17 @@ export function ApprovalsView({
   principalAccount,
   escalations,
   onChanged,
+  testnetPilot = false,
 }: {
   principalAccount: string;
   escalations: ConsentEscalation[];
   onChanged: () => void;
+  testnetPilot?: boolean;
 }) {
   const policiesQuery = useQuery({
     queryKey: ['principal', principalAccount || 'default', 'policies'],
     queryFn: () => api.policies(principalAccount || undefined),
+    enabled: !testnetPilot,
   });
 
   const [reviewerNote, setReviewerNote] = useState('Verified vendor contract and budget allocation.');
@@ -45,6 +48,19 @@ export function ApprovalsView({
   async function handleQueueManualEscalation() {
     setBusyId(-1);
     try {
+      if (testnetPilot) {
+        const res = await api.hostedOverCapOrder();
+        if (res.ok && res.data.run) {
+          setNotice({
+            variant: 'info',
+            text: `Submitted live Testnet Solana order #${res.data.run.orderId} (0.15 tEURQ) above the 0.10 tEURQ auto-cap. Approve below to settle on-chain.`,
+          });
+          onChanged();
+        } else {
+          setNotice({ variant: 'error', text: res.data.message ?? 'Could not queue over-cap Testnet order.' });
+        }
+        return;
+      }
       const res = await api.checkout({
         ...(principalAccount ? { principalAccount } : {}),
         agentId: 'sub-agent-base-01',
@@ -68,6 +84,20 @@ export function ApprovalsView({
   async function handleApprove(orderId: number) {
     setBusyId(orderId);
     try {
+      if (testnetPilot) {
+        const res = await api.hostedApproveOrder(String(orderId));
+        if (res.ok && res.data.run) {
+          const tx = String(res.data.run.details.releaseTxHash ?? res.data.run.details.approvalTxHash ?? '');
+          setNotice({
+            variant: 'success',
+            text: `Approved & settled Order #${orderId} on Concordium Testnet (tx ${shortHash(tx, 10, 8)}).`,
+          });
+          onChanged();
+        } else {
+          setNotice({ variant: 'error', text: res.data.message ?? 'On-chain approval failed.' });
+        }
+        return;
+      }
       const res = await api.approveConsent(orderId, reviewerNote);
       if (res.ok) {
         setNotice({

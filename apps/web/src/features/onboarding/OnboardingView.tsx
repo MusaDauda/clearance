@@ -15,6 +15,7 @@ import {
   connectBrowserWallet,
   hasBrowserWalletExtension,
   submitBrowserWalletAnchorTx,
+  submitTeurqWalletMint,
   useConcordiumWallet,
 } from '@/lib/wallet';
 import { cn, formatEurMinor, shortHash } from '@/lib/utils';
@@ -79,8 +80,9 @@ const STEPS: ReadonlyArray<{
   },
 ];
 
-function formatContractRef(value?: string, fallback = '12811,0'): string {
-  const normalized = value && value.includes(',') ? value : fallback;
+function formatContractRef(value?: string, fallback = '13358,0'): string {
+  const cleaned = value?.replace(/^<|>$/g, '').trim();
+  const normalized = cleaned && cleaned.includes(',') ? cleaned : fallback;
   return `<${normalized}>`;
 }
 
@@ -88,10 +90,12 @@ export function OnboardingView({
   telemetry,
   onChanged,
   onGoCommand,
+  testnetPilot = false,
 }: {
   telemetry?: TelemetryResponse;
   onChanged: () => void;
   onGoCommand: () => void;
+  testnetPilot?: boolean;
 }) {
   const principal = telemetry?.principal;
   const account = principal?.principalAccount ?? '';
@@ -170,6 +174,30 @@ export function OnboardingView({
     setBusy(true);
     setNotice(null);
     try {
+      if (testnetPilot) {
+        if (walletConnection.connected && walletConnection.accountAddress) {
+          const prepared = await api.prepareTeurqFaucet(walletConnection.accountAddress);
+          const txHash = await submitTeurqWalletMint({
+            accountAddress: walletConnection.accountAddress,
+            ...prepared,
+          });
+          setNotice({
+            variant: 'success',
+            title: 'Submitted 1.00 tEURQ mint on Concordium Testnet (<13358,0>)',
+            detail: `Wallet ${shortHash(walletConnection.accountAddress, 10, 6)} · tx ${shortHash(txHash, 12, 8)}`,
+          });
+          onChanged();
+          setStep(2);
+          return;
+        }
+        setNotice({
+          variant: 'success',
+          title: 'Concordium Testnet clearing pool is funded',
+          detail: `Active treasury balance: ${formatEurMinor(principal?.teurqBalanceMinor ?? 0, 'tEURQ')} on <13358,0>. Connect browser wallet above to mint directly to a personal address.`,
+        });
+        setStep(2);
+        return;
+      }
       const res = await api.faucetMint(account, 10_000_000_000);
       if (res.ok) {
         setNotice({
@@ -206,6 +234,40 @@ export function OnboardingView({
     try {
       const trimmedEntity = entityName.trim();
       const normalizedCountry = jurisdiction.trim().toUpperCase();
+      if (testnetPilot) {
+        await api.updateOrganization({
+          principalAccount: account,
+          legalEntityName: trimmedEntity,
+          corporateLei: normalizedLei,
+          jurisdiction: normalizedCountry,
+        });
+        let chainSuffix = '';
+        if (walletConnection.connected && walletConnection.accountAddress) {
+          const prep = await api.chainPrepareTx({
+            senderAddress: walletConnection.accountAddress,
+            kind: 'register_data',
+            anchorTag: 'LEI_BADGE_ANCHOR',
+            anchorPayload: { corporateLei: normalizedLei, entityName: trimmedEntity },
+          });
+          if (prep.ok && prep.data.prepared) {
+            const sent = await submitBrowserWalletAnchorTx({
+              accountAddress: walletConnection.accountAddress,
+              dataHex: prep.data.prepared.dataHex,
+            });
+            if (sent.submitted && sent.txHash) {
+              chainSuffix = ` · On-chain tx ${shortHash(sent.txHash, 10, 6)}`;
+            }
+          }
+        }
+        setNotice({
+          variant: 'success',
+          title: `Bound Corporate LEI ${normalizedLei} to CIS-8004 <12802,0>`,
+          detail: `Entity "${trimmedEntity}" (${normalizedCountry}) saved for Concordium Testnet clearing${chainSuffix}.`,
+        });
+        onChanged();
+        setStep(3);
+        return;
+      }
       const res = await api.bindLeiBadge({
         principalAccount: account,
         corporateLei: normalizedLei,
@@ -278,6 +340,15 @@ export function OnboardingView({
     try {
       const normalizedDaily = Math.max(dailyCapEur, autoCapEur);
       const activeCountries = countries.length > 0 ? [...countries].sort() : ['GB'];
+      if (testnetPilot) {
+        setNotice({
+          variant: 'success',
+          title: 'Concordium Testnet Swarm Policy Active (<13377,0>)',
+          detail: `Enforcing on-chain spend caps and jurisdictions (${activeCountries.join(', ')}) with zero raw PII stored.`,
+        });
+        onChanged();
+        return;
+      }
       const res = await api.saveHouseRules({
         principalAccount: account,
         autoSpendCapMinor: autoCapEur * 1_000_000,

@@ -58,7 +58,7 @@ export function DevelopersView({
   const [senderAddr, setSenderAddr] = useState(principalAccount || '');
   const [txKind, setTxKind] = useState<'register_data' | 'update_contract'>('register_data');
   const [anchorTag, setAnchorTag] = useState('ARTICLE12_SETTLEMENT_PROOF');
-  const [contractIdx, setContractIdx] = useState('12852');
+  const [contractIdx, setContractIdx] = useState('13378');
   const [receiveName, setReceiveName] = useState('clearance_escrow.lock_escrow');
   const [parameterHex, setParameterHex] = useState('');
   const [amountMicroCcd, setAmountMicroCcd] = useState('0');
@@ -219,10 +219,14 @@ export function DevelopersView({
         principalAccount,
         name: newKeyName,
         environment: newKeyEnv,
-        scopes: ['x402:checkout', 'swarm:read', 'escrow:write'],
+        scopes: ['read', 'write', 'webhooks'],
       });
-      if (res.ok && res.data.secretKey) {
-        setIssuedSecret(res.data.secretKey);
+      const secret =
+        res.data.secretKey ??
+        (res.data as { secret?: string }).secret ??
+        null;
+      if (res.ok && secret) {
+        setIssuedSecret(secret);
         setNewKeyName('');
         await keysQuery.refetch();
       }
@@ -468,7 +472,7 @@ export function DevelopersView({
             <div className="flex justify-between border-b border-border pb-2">
               <span className="text-muted-foreground">Available Relayer Balance</span>
               <span className="font-mono-tabular font-semibold text-foreground">
-                {tank ? `${tank.remainingCcd.toFixed(2)} / ${tank.capacityCcd.toFixed(0)} CCD` : '20,000 CCD'}
+                {tank ? `${tank.remainingCcd.toFixed(2)} / ${tank.capacityCcd.toFixed(0)} CCD` : '—'}
               </span>
             </div>
             <div className="flex justify-between border-b border-border pb-2">
@@ -531,14 +535,18 @@ export function DevelopersView({
             )}
 
             <div className="space-y-2">
-              {(keysQuery.data?.keys ?? []).map((k) => (
+              {(keysQuery.data?.keys ?? []).map((k) => {
+                const rawKey = k as typeof k & { label?: string; keyPrefix?: string };
+                const displayName = k.name || rawKey.label || 'API Key';
+                const displayPrefix = k.prefix || rawKey.keyPrefix || '';
+                return (
                 <div
                   key={k.keyId}
                   className="flex flex-wrap items-center justify-between gap-2 rounded-[2px] border border-border bg-secondary/40 px-3 py-2 text-xs"
                 >
                   <div>
-                    <span className="font-medium text-foreground">{k.name}</span>
-                    <span className="ml-2 font-mono-tabular text-muted-foreground">{k.prefix}</span>
+                    <span className="font-medium text-foreground">{displayName}</span>
+                    <span className="ml-2 font-mono-tabular text-muted-foreground">{displayPrefix}</span>
                   </div>
                   <div className="flex items-center gap-2">
                     <Badge variant={k.status === 'Active' ? 'success' : 'destructive'}>{k.status}</Badge>
@@ -554,7 +562,8 @@ export function DevelopersView({
                     )}
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           </CardPanel>
         </Card>
@@ -577,19 +586,48 @@ export function DevelopersView({
             </TableRow>
           </TableHeader>
           <TableBody>
-            {(statusQuery.data?.contracts ?? []).map((c) => (
-              <TableRow key={c.name}>
-                <TableCell className="font-mono-tabular font-semibold">{c.name}</TableCell>
-                <TableCell data-slot="contract-index">{c.address}</TableCell>
-                <TableCell>{c.standard}</TableCell>
-                <TableCell className="font-mono-tabular text-muted-foreground">
-                  {shortHash(c.wasmModuleSha256, 12, 8)}
-                </TableCell>
-                <TableCell>
-                  <Badge variant="success">{c.status}</Badge>
-                </TableCell>
-              </TableRow>
-            ))}
+            {(() => {
+              const rawContracts = statusQuery.data?.contracts as unknown;
+              const rows = Array.isArray(rawContracts)
+                ? (rawContracts as Array<{
+                    name: string;
+                    address: string;
+                    standard: string;
+                    wasmModuleSha256: string;
+                    status: string;
+                  }>)
+                : rawContracts && typeof rawContracts === 'object'
+                  ? Object.entries(rawContracts as Record<string, string | null>)
+                      .filter(([, addr]) => Boolean(addr))
+                      .map(([name, addr]) => ({
+                        name,
+                        address: `<${String(addr)}>`,
+                        standard:
+                          name === 'teurq'
+                            ? 'CIS-2'
+                            : name.startsWith('cis')
+                              ? name.toUpperCase()
+                              : 'Concordium Wasm',
+                        wasmModuleSha256: 'Pinned Testnet Module',
+                        status: 'Verified',
+                      }))
+                  : [];
+              return rows.map((c) => (
+                <TableRow key={c.name}>
+                  <TableCell className="font-mono-tabular font-semibold">{c.name}</TableCell>
+                  <TableCell data-slot="contract-index">{c.address}</TableCell>
+                  <TableCell>{c.standard}</TableCell>
+                  <TableCell className="font-mono-tabular text-muted-foreground">
+                    {c.wasmModuleSha256 === 'Pinned Testnet Module'
+                      ? c.wasmModuleSha256
+                      : shortHash(c.wasmModuleSha256, 12, 8)}
+                  </TableCell>
+                  <TableCell>
+                    <Badge variant="success">{c.status}</Badge>
+                  </TableCell>
+                </TableRow>
+              ));
+            })()}
           </TableBody>
         </Table>
       </Card>

@@ -314,7 +314,7 @@ export interface HostedOverviewResponse {
   buyerAccount: string;
   sellerAccount: string;
   sellerBadgeId: string;
-  balances: { buyerTeurqMinor: string | null; sellerTeurqMinor: string | null };
+  balances: { buyerTeurqMinor: string | null; sellerTeurqMinor: string | null; buyerCcdMicro?: string | null };
   chain: { live: boolean; lastFinalizedBlock: string; lastFinalizedBlockHeight: number };
   contracts: { teurq: string; swarm: string; escrow: string; cis8004: string };
   agents: HostedAgentItem[];

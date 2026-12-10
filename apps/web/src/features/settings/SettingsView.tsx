@@ -39,14 +39,44 @@ export function SettingsView({
   const [inviteRole, setInviteRole] = useState<TeamMemberItem['role']>('Security Auditor');
   const [inviteBusy, setInviteBusy] = useState(false);
 
+  const rawOrg = orgQuery.data as
+    | (typeof orgQuery.data & {
+        organization?: {
+          principalAccount: string;
+          entityName: string;
+          corporateLei: string;
+          supportEmail: string;
+        };
+      })
+    | undefined;
+  const resolvedSettings = rawOrg?.settings ?? (rawOrg?.organization
+    ? {
+        principalAccount: rawOrg.organization.principalAccount,
+        legalEntityName: rawOrg.organization.entityName || 'Clearance Testnet Operator',
+        corporateLei: rawOrg.organization.corporateLei || '',
+        jurisdiction: 'Concordium Testnet',
+        samlSsoEnabled: false,
+        samlIdpEntityId: '',
+        scimDirectorySync: false,
+        hardwarePasskeyRequired: true,
+        dualControlThresholdMinor: 100_000,
+        dossierRetentionYears: 10,
+        updatedAtIso: new Date().toISOString(),
+      }
+    : undefined);
+
   useEffect(() => {
-    const s = orgQuery.data?.settings;
-    if (!s) return;
-    setEntityName(s.legalEntityName);
-    setIdpEntity(s.samlIdpEntityId);
-    setSamlEnabled(s.samlSsoEnabled);
-    setPasskeyReq(s.hardwarePasskeyRequired);
-  }, [orgQuery.data?.settings]);
+    if (!resolvedSettings) return;
+    setEntityName(resolvedSettings.legalEntityName);
+    setIdpEntity(resolvedSettings.samlIdpEntityId);
+    setSamlEnabled(resolvedSettings.samlSsoEnabled);
+    setPasskeyReq(resolvedSettings.hardwarePasskeyRequired);
+  }, [
+    resolvedSettings?.legalEntityName,
+    resolvedSettings?.samlIdpEntityId,
+    resolvedSettings?.samlSsoEnabled,
+    resolvedSettings?.hardwarePasskeyRequired,
+  ]);
 
   async function handleSaveOrg(e: React.FormEvent) {
     e.preventDefault();
@@ -119,7 +149,7 @@ export function SettingsView({
           <CardHeader>
             <CardTitle>Organization & Identity Controls</CardTitle>
             <CardDescription>
-              ISO 17442 LEI: <span className="font-mono-tabular">{org?.settings.corporateLei}</span>
+              ISO 17442 LEI: <span className="font-mono-tabular">{resolvedSettings?.corporateLei || 'UNREGISTERED'}</span>
             </CardDescription>
           </CardHeader>
           <CardPanel>
@@ -168,9 +198,15 @@ export function SettingsView({
             <div className="flex items-center justify-between">
               <div>
                 <CardTitle>Plan & Metered Clearing Usage</CardTitle>
-                <CardDescription>{billing?.currentPeriod.periodLabel}</CardDescription>
+                <CardDescription>
+                  {billing?.currentPeriod?.periodLabel ?? 'Concordium Testnet (No Fee)'}
+                </CardDescription>
               </div>
-              <Badge variant="default">{billing?.plan.name ?? 'Clearing Desk'}</Badge>
+              <Badge variant="default">
+                {typeof (billing?.plan as unknown) === 'string'
+                  ? String(billing?.plan)
+                  : billing?.plan?.name ?? 'Testnet Pilot'}
+              </Badge>
             </div>
           </CardHeader>
           <CardPanel className="space-y-4 text-xs">
@@ -178,13 +214,13 @@ export function SettingsView({
               <div className="rounded-[2px] border border-border bg-secondary/45 p-3">
                 <div className="text-muted-foreground">Settled Month-to-Date</div>
                 <div data-slot="monetary-amount" className="font-serif-editorial text-xl text-foreground">
-                  {formatEurMinor(billing?.currentPeriod.settledVolumeMinor ?? 308_950_000_000, '')}
+                  {formatEurMinor(billing?.currentPeriod?.settledVolumeMinor ?? 0, '')}
                 </div>
               </div>
               <div className="rounded-[2px] border border-border bg-secondary/45 p-3">
                 <div className="text-muted-foreground">Accrued Metered Fee (8 bps)</div>
                 <div data-slot="monetary-amount" className="font-serif-editorial text-xl text-foreground">
-                  {formatEurMinor(billing?.currentPeriod.meteredFeeMinor ?? 247_160_000, '')}
+                  {formatEurMinor(billing?.currentPeriod?.meteredFeeMinor ?? 0, '')}
                 </div>
               </div>
             </div>

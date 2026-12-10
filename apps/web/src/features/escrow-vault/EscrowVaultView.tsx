@@ -261,11 +261,13 @@ export function EscrowVaultView({
   contract,
   principalAccount,
   onChanged,
+  testnetPilot = false,
 }: {
   escrows: EscrowItem[];
   contract?: string;
   principalAccount?: string;
   onChanged: () => void;
+  testnetPilot?: boolean;
 }) {
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
@@ -288,7 +290,7 @@ export function EscrowVaultView({
   const [lockPending, setLockPending] = useState(false);
 
   const resolvedPrincipal = principalAccount || escrows[0]?.buyerPrincipal || '';
-  const contractLabel = contract ?? '12852,0';
+  const contractLabel = contract ?? (testnetPilot ? '13378,0' : '12852,0');
 
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -519,6 +521,29 @@ export function EscrowVaultView({
     }
 
     try {
+      if (testnetPilot) {
+        const res = await api.hostedTimeoutRefund();
+        if (res.ok && res.data.run) {
+          const tx = String(res.data.run.details.refundTxHash ?? res.data.run.details.lockTxHash ?? '');
+          const okNotice: NoticeState = {
+            variant: 'success',
+            title: `Claimed 100% SLA timeout refund on Concordium Testnet (Order #${res.data.run.orderId})`,
+            detail: `Returned ${formatEurMinor(Number(res.data.run.amountMinor))} · tx ${shortHash(tx, 10, 8)}.`,
+          };
+          setNotice(okNotice);
+          if (fromDrawer) setDrawerNotice(okNotice);
+        } else {
+          const failNotice: NoticeState = {
+            variant: 'error',
+            title: `Testnet refund rejected for Order #${orderId}`,
+            detail: res.data.message ?? 'SLA window has not yet expired.',
+          };
+          setNotice(failNotice);
+          if (fromDrawer) setDrawerNotice(failNotice);
+        }
+        onChanged();
+        return;
+      }
       const res = await api.refundEscrow(orderId);
       if (res.ok && res.data.escrow) {
         const okNotice: NoticeState = {
@@ -547,6 +572,25 @@ export function EscrowVaultView({
     setBusyKey('reap-expired');
     setNotice(null);
     try {
+      if (testnetPilot) {
+        const res = await api.hostedTimeoutRefund();
+        if (res.ok && res.data.run) {
+          const tx = String(res.data.run.details.refundTxHash ?? '');
+          setNotice({
+            variant: 'success',
+            title: `Executed Concordium Testnet SLA timeout refund (Order #${res.data.run.orderId})`,
+            detail: `Reclaimed ${formatEurMinor(Number(res.data.run.amountMinor))} on-chain · tx ${shortHash(tx, 10, 8)}.`,
+          });
+        } else {
+          setNotice({
+            variant: 'error',
+            title: 'Testnet timeout reclaim rejected',
+            detail: res.data.message ?? 'Unable to reclaim Testnet escrow.',
+          });
+        }
+        onChanged();
+        return;
+      }
       const targetPrincipal = principalAccount || resolvedPrincipal || undefined;
       const res = await api.reapExpiredEscrows(targetPrincipal);
       if (res.ok) {
@@ -603,6 +647,31 @@ export function EscrowVaultView({
 
     setLockPending(true);
     try {
+      if (testnetPilot) {
+        const res =
+          lockDomain === 'bad-feed.io'
+            ? await api.hostedTimeoutRefund()
+            : amountMinor > 100_000
+              ? await api.hostedOverCapOrder()
+              : await api.hostedUnderCapOrder();
+        if (res.ok && res.data.run) {
+          setLockOpen(false);
+          setNotice({
+            variant: 'success',
+            title:
+              res.data.run.state === 'refunded'
+                ? `Locked & Reclaimed Timeout Order #${res.data.run.orderId} on Testnet`
+                : res.data.run.state === 'pending_approval'
+                  ? `Order #${res.data.run.orderId} Held in Approvals (> 0.10 tEURQ Auto-Cap)`
+                  : `Locked, Committed & Released Order #${res.data.run.orderId} on Testnet`,
+            detail: `${formatEurMinor(Number(res.data.run.amountMinor), 'tEURQ')} · <13378,0> clearance_escrow.`,
+          });
+          onChanged();
+        } else {
+          setLockError(res.data.message ?? 'Unable to execute Testnet escrow transaction.');
+        }
+        return;
+      }
       const res = await api.lockEscrow({
         principalAccount: resolvedPrincipal,
         sellerDomain: lockDomain,

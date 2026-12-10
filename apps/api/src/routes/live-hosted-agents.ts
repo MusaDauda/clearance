@@ -8,8 +8,10 @@ import {
   ClearanceError,
   DossierExporter,
   REGULATORY_CITATIONS,
+  verifySignedDossier,
   type Article12Dossier,
   type ConcordiumLiveBridge,
+  type SignedArticle12Dossier,
   type TestnetTeurqDeployment,
 } from '@clearance/sdk';
 import { createLivePool } from '../db/pg-pool.js';
@@ -28,8 +30,8 @@ interface ManifestData {
     buyer?: string;
     seller?: string;
     sellerBadgeId?: string;
-    scenarios?: Array<{
-      label: string;
+    orders?: Array<{
+      scenario: string;
       agentAlias?: string;
       namespace?: string;
       orderId: string;
@@ -60,6 +62,8 @@ export interface HostedRunRecord {
 
 export interface HostedAgentsConfig {
   databaseUrl?: string;
+  walletOrigin?: string;
+  genesisHash?: string;
   operatorAccount?: string;
   operatorSigningKeyHex?: string;
   sellerAccount?: string;
@@ -153,9 +157,43 @@ export function registerLiveHostedAgentRoutes(
   };
   type AgentAlias = keyof typeof catalog;
 
-  // In-memory fallback only when DATABASE_URL is unset (unit tests).
+  // In-memory fallback only when DATABASE_URL is unset (local / unit tests).
   const memRevoked = new Map<string, { revoked: boolean; reason: string | null }>();
   const memRuns: HostedRunRecord[] = [];
+  const localChallenges = new Map<string, { account: string; message: string; expiresAt: number }>();
+  const localSessions = new Map<string, { account: string; expiresAt: number }>();
+
+  async function resolveBearerAccount(authHeader?: string): Promise<string | null> {
+    const token = /^Bearer ([0-9a-f]{64})$/.exec(authHeader ?? '')?.[1];
+    if (!token) return null;
+    const tokenSha = createHash('sha256').update(token).digest('hex');
+    if (pool) {
+      const { rows: [session] } = await pool.query<{ account: string }>(
+        'SELECT account FROM cl_live.wallet_sessions WHERE token_sha256 = $1 AND expires_at > NOW()',
+        [tokenSha],
+      );
+      return session?.account ?? null;
+    }
+    const local = localSessions.get(tokenSha);
+    if (local && local.expiresAt > Date.now()) return local.account;
+    return null;
+  }
+
+  async function authorizeHostedMutation(req: { hostname: string; headers: { authorization?: string } }) {
+    const host = (req.hostname ?? '').split(':')[0]?.toLowerCase() ?? '';
+    const isLocalLoopback = host === '127.0.0.1' || host === 'localhost';
+    if (isLocalLoopback || process.env.CLEARANCE_ALLOW_PUBLIC_HOSTED_DEMO === 'true') {
+      return;
+    }
+    const sessionAccount = await resolveBearerAccount(req.headers.authorization);
+    if (!sessionAccount || sessionAccount !== buyerAccount) {
+      throw new ClearanceError(
+        'WALLET_SESSION_REQUIRED',
+        'Sign in with the operator Concordium wallet to authorize hosted signing on this public host',
+        401,
+      );
+    }
+  }
 
   async function isRevoked(alias: AgentAlias): Promise<{ revoked: boolean; reason: string | null }> {
     if (!pool) return memRevoked.get(alias) ?? { revoked: false, reason: null };
@@ -292,6 +330,7 @@ export function registerLiveHostedAgentRoutes(
 
     let buyerTeurqMinor: string | null = null;
     let sellerTeurqMinor: string | null = null;
+    let buyerCcdMicro: string | null = null;
     try {
       const dep = cfg.tokenDeployment();
       const [b, s] = await Promise.all([
@@ -304,10 +343,18 @@ export function registerLiveHostedAgentRoutes(
       buyerTeurqMinor = null;
       sellerTeurqMinor = null;
     }
+    try {
+      if (typeof liveChain.lookupAccount === 'function') {
+        const acc = await liveChain.lookupAccount(buyerAccount);
+        if (acc?.foundOnChain) buyerCcdMicro = acc.availableMicroCcd ?? acc.totalMicroCcd ?? null;
+      }
+    } catch {
+      buyerCcdMicro = null;
+    }
 
-    const manifestReceipts = (manifest.verifiedSettlementSmoke?.scenarios ?? []).map((s) => ({
-      label: s.label,
-      agentAlias: s.agentAlias ?? (s.label.includes('solana') ? 'solana-settlement-demo' : 'base-settlement-demo'),
+    const manifestReceipts = (manifest.verifiedSettlementSmoke?.orders ?? []).map((s) => ({
+      label: s.scenario,
+      agentAlias: s.agentAlias ?? (s.scenario.includes('solana') ? 'solana-settlement-demo' : 'base-settlement-demo'),
       orderId: s.orderId,
       amountMinor: s.amountMinor,
       outcome: s.outcome,
@@ -328,6 +375,7 @@ export function registerLiveHostedAgentRoutes(
       balances: {
         buyerTeurqMinor,
         sellerTeurqMinor,
+        buyerCcdMicro,
       },
       chain: {
         live: snapshot.live,
@@ -349,7 +397,8 @@ export function registerLiveHostedAgentRoutes(
     });
   });
 
-  app.post('/api/v1/hosted/orders/under-cap', async (_req, reply) => {
+  app.post('/api/v1/hosted/orders/under-cap', async (req, reply) => {
+    await authorizeHostedMutation(req);
     const alias: AgentAlias = 'base-settlement-demo';
     const auth = await isRevoked(alias);
     if (auth.revoked) {
@@ -363,6 +412,27 @@ export function registerLiveHostedAgentRoutes(
     const domainHash = sha256Bytes(DOMAIN);
     const schemaHash = sha256Bytes(SCHEMA_JSON);
     const expiresAt = new Date(Date.now() + 28_000).toISOString();
+    const delivery = Buffer.from(JSON.stringify({ telemetry: `Clearance live order ${orderId}` }));
+    const deliveredPayloadSha256 = createHash('sha256').update(delivery).digest('hex');
+
+    // Persist intent BEFORE broadcasting lock_escrow so crashes remain recoverable.
+    const runId = randomUUID();
+    const initialRun: HostedRunRecord = {
+      runId,
+      action: 'base-under-cap',
+      agentAlias: alias,
+      orderId,
+      amountMinor,
+      state: 'pending_approval',
+      details: {
+        sellerAccount: signers.sellerAccount,
+        sellerBadgeId,
+        deliveredPayloadSha256,
+        phase: 'locking',
+      },
+      createdAtIso: new Date().toISOString(),
+    };
+    await saveRun(initialRun);
 
     const lock = await liveChain.submitPinnedContractUpdate({
       contractIndex: cfg.contracts.escrow,
@@ -385,8 +455,8 @@ export function registerLiveHostedAgentRoutes(
         tx_expiry_timestamp: expiresAt,
       },
     });
+    await updateRunByOrder(orderId, 'pending_approval', { lockTxHash: lock.txHash, phase: 'locked' });
 
-    const delivery = Buffer.from(JSON.stringify({ telemetry: `Clearance live order ${orderId}` }));
     const commit = await liveChain.submitPinnedContractUpdate({
       contractIndex: cfg.contracts.escrow,
       moduleReference: signers.escrowModuleRef,
@@ -399,6 +469,7 @@ export function registerLiveHostedAgentRoutes(
         committed_payload_sha256: sha256Bytes(delivery),
       },
     });
+    await updateRunByOrder(orderId, 'pending_approval', { commitTxHash: commit.txHash, phase: 'committed' });
 
     const release = await liveChain.submitPinnedContractUpdate({
       contractIndex: cfg.contracts.escrow,
@@ -415,28 +486,23 @@ export function registerLiveHostedAgentRoutes(
       },
     });
 
-    const run: HostedRunRecord = {
-      runId: randomUUID(),
-      action: 'base-under-cap',
-      agentAlias: alias,
-      orderId,
-      amountMinor,
-      state: 'released',
-      details: {
-        sellerAccount: signers.sellerAccount,
-        sellerBadgeId,
-        lockTxHash: lock.txHash,
-        commitTxHash: commit.txHash,
-        releaseTxHash: release.txHash,
-        ccdscanUrl: release.ccdscanUrl,
-      },
-      createdAtIso: new Date().toISOString(),
+    const finalDetails = {
+      sellerAccount: signers.sellerAccount,
+      sellerBadgeId,
+      deliveredPayloadSha256,
+      lockTxHash: lock.txHash,
+      commitTxHash: commit.txHash,
+      releaseTxHash: release.txHash,
+      ccdscanUrl: release.ccdscanUrl,
+      phase: 'released',
     };
-    await saveRun(run);
+    await updateRunByOrder(orderId, 'released', finalDetails);
+    const run: HostedRunRecord = { ...initialRun, state: 'released', details: finalDetails };
     return reply.headers(noStore).send({ run });
   });
 
-  app.post('/api/v1/hosted/orders/over-cap', async (_req, reply) => {
+  app.post('/api/v1/hosted/orders/over-cap', async (req, reply) => {
+    await authorizeHostedMutation(req);
     const alias: AgentAlias = 'solana-settlement-demo';
     const auth = await isRevoked(alias);
     if (auth.revoked) {
@@ -464,6 +530,7 @@ export function registerLiveHostedAgentRoutes(
   });
 
   app.post<{ Params: { orderId: string } }>('/api/v1/hosted/orders/:orderId/approve', async (req, reply) => {
+    await authorizeHostedMutation(req);
     const orderId = req.params.orderId;
     if (!/^[0-9]{1,18}$/.test(orderId)) {
       throw new ClearanceError('INVALID_ORDER_ID', 'Expected numeric hosted order ID', 400);
@@ -525,6 +592,7 @@ export function registerLiveHostedAgentRoutes(
     });
 
     const delivery = Buffer.from(JSON.stringify({ telemetry: `Clearance approved order ${orderId}` }));
+    const deliveredPayloadSha256 = createHash('sha256').update(delivery).digest('hex');
     const commit = await liveChain.submitPinnedContractUpdate({
       contractIndex: cfg.contracts.escrow,
       moduleReference: signers.escrowModuleRef,
@@ -554,6 +622,7 @@ export function registerLiveHostedAgentRoutes(
     });
 
     const details = {
+      deliveredPayloadSha256,
       approvalTxHash: approval.txHash,
       lockTxHash: lock.txHash,
       commitTxHash: commit.txHash,
@@ -566,7 +635,8 @@ export function registerLiveHostedAgentRoutes(
     });
   });
 
-  app.post('/api/v1/hosted/orders/timeout-refund', async (_req, reply) => {
+  app.post('/api/v1/hosted/orders/timeout-refund', async (req, reply) => {
+    await authorizeHostedMutation(req);
     const alias: AgentAlias = 'base-settlement-demo';
     const auth = await isRevoked(alias);
     if (auth.revoked) {
@@ -639,6 +709,7 @@ export function registerLiveHostedAgentRoutes(
   });
 
   app.post<{ Params: { alias: string }; Body: { reason?: string } }>('/api/v1/hosted/agents/:alias/revoke', async (req, reply) => {
+    await authorizeHostedMutation(req);
     const alias = req.params.alias as AgentAlias;
     if (!Object.hasOwn(catalog, alias)) {
       throw new ClearanceError('AGENT_NOT_FOUND', 'Unknown hosted agent alias', 404);
@@ -649,6 +720,7 @@ export function registerLiveHostedAgentRoutes(
   });
 
   app.post<{ Params: { alias: string } }>('/api/v1/hosted/agents/:alias/restore', async (req, reply) => {
+    await authorizeHostedMutation(req);
     const alias = req.params.alias as AgentAlias;
     if (!Object.hasOwn(catalog, alias)) {
       throw new ClearanceError('AGENT_NOT_FOUND', 'Unknown hosted agent alias', 404);
@@ -657,7 +729,7 @@ export function registerLiveHostedAgentRoutes(
     return reply.headers(noStore).send({ alias, revoked: false, reason: null });
   });
 
-  app.post('/api/v1/hosted/dossier/export', async (_req, reply) => {
+  async function buildHostedDossier() {
     if (!cfg.dossierSigningKeyPem) {
       throw new ClearanceError('DOSSIER_SIGNER_UNCONFIGURED', 'Compliance dossier signing key is not configured', 503);
     }
@@ -666,7 +738,7 @@ export function registerLiveHostedAgentRoutes(
     const exporter = new DossierExporter(cfg.dossierSigningKeyPem, spkiDer.subarray(spkiDer.length - 32).toString('hex'));
 
     const runs = (await listRuns()).filter((r) => r.state === 'released' || r.state === 'refunded');
-    const manifestRuns = manifest.verifiedSettlementSmoke?.scenarios ?? [];
+    const manifestRuns = manifest.verifiedSettlementSmoke?.orders ?? [];
 
     const auditRows = runs.length > 0
       ? runs.map((r) => ({
@@ -675,7 +747,7 @@ export function registerLiveHostedAgentRoutes(
           settlementRail: 'cis2_teurq_escrow' as const,
           amountMinor: Number(r.amountMinor || 0),
           expectedSchemaHash: createHash('sha256').update(SCHEMA_JSON).digest('hex'),
-          revealedPayloadSha256: String(r.details.releaseTxHash ?? r.details.refundTxHash ?? 'UNAVAILABLE'),
+          revealedPayloadSha256: String(r.details.deliveredPayloadSha256 ?? 'UNAVAILABLE'),
           outcome: r.state === 'released' ? ('RELEASED' as const) : ('REFUNDED_TIMEOUT' as const),
           settlementTxHash: String(r.details.releaseTxHash ?? r.details.refundTxHash ?? r.details.lockTxHash ?? ''),
         }))
@@ -685,7 +757,7 @@ export function registerLiveHostedAgentRoutes(
           settlementRail: 'cis2_teurq_escrow' as const,
           amountMinor: Number(m.amountMinor),
           expectedSchemaHash: createHash('sha256').update(SCHEMA_JSON).digest('hex'),
-          revealedPayloadSha256: m.terminalTxHash,
+          revealedPayloadSha256: 'UNAVAILABLE',
           outcome: m.outcome.toLowerCase().includes('refund') ? ('REFUNDED_TIMEOUT' as const) : ('RELEASED' as const),
           settlementTxHash: m.terminalTxHash,
         }));
@@ -723,10 +795,404 @@ export function registerLiveHostedAgentRoutes(
 
     const bundle = exporter.exportSigned(dossier);
     const pdf = exporter.renderPdfBuffer(bundle);
+    return { exporter, bundle, pdf };
+  }
+
+  app.post('/api/v1/hosted/dossier/export', async (_req, reply) => {
+    const { bundle, pdf } = await buildHostedDossier();
     return reply.headers(noStore).send({
       bundle,
       pdfBase64: pdf.toString('base64'),
       pdfByteLength: pdf.byteLength,
     });
   });
+
+  if (!cfg.databaseUrl && cfg.walletOrigin) {
+    const genesisHash = cfg.genesisHash ?? '4221332d34e1694168c2a0c0b3fd0f273809612cb13d000d5c2e00e85f50f796';
+    const accountPattern = /^[1-9A-HJ-NP-Za-km-z]{45,55}$/;
+    const uuidPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+    const localInstruments: Array<{
+      instrumentId: string;
+      principalAccount: string;
+      label: string;
+      assignedAgentHandle: string;
+      rail: 'cis2_teurq_escrow' | 'plt_direct' | 'native_ccd_escrow';
+      perTxLimitMinor: number;
+      monthlyLimitMinor: number;
+      spentMonthMinor: number;
+      allowedCategories: string[];
+      status: 'Active' | 'Frozen';
+      createdAtIso: string;
+    }> = [];
+    let localSweepSchedule: 'HOURLY' | 'EOD_1700_CET' | 'MANUAL' = 'MANUAL';
+    let localOrg = {
+      entityName: 'Clearance Testnet Operator',
+      corporateLei: '',
+      supportEmail: '',
+      samlIdpEntityId: '',
+      samlSsoEnabled: false,
+      hardwarePasskeyRequired: true,
+      updatedAtIso: new Date().toISOString(),
+    };
+    const localKeys: Array<{
+      keyId: string;
+      principalAccount: string;
+      name: string;
+      prefix: string;
+      environment: 'live' | 'test';
+      scopes: string[];
+      status: 'Active' | 'Revoked';
+      lastUsedIso: string | null;
+      createdAtIso: string;
+    }> = [];
+    const localCases: Array<{
+      caseId: string;
+      principalAccount: string;
+      severity: string;
+      category: string;
+      subject: string;
+      description: string;
+      requesterEmail: string;
+      diagnosticRef: string;
+      status: 'Open' | 'Investigating' | 'Resolved';
+      slaTargetMinutes: number;
+      createdAtIso: string;
+    }> = [];
+
+    app.post<{ Body: { address?: string } }>('/api/v1/wallet/challenge', async (req, reply) => {
+      const address = req.body?.address;
+      if (typeof address !== 'string' || !accountPattern.test(address)) {
+        throw new ClearanceError('INVALID_ACCOUNT_ADDRESS', 'Expected a Concordium account address', 400);
+      }
+      const challengeId = randomUUID();
+      const expiresAtMs = Date.now() + 90_000;
+      const expiresAt = new Date(expiresAtMs).toISOString();
+      const message = `Clearance sign-in\nOrigin: ${cfg.walletOrigin}\nConcordium Testnet: ${genesisHash}\nAccount: ${address}\nChallenge: ${challengeId}\nExpires: ${expiresAt}`;
+      localChallenges.set(challengeId, { account: address, message, expiresAt: expiresAtMs });
+      return reply.headers(noStore).send({ challengeId, message, expiresAt });
+    });
+
+    app.post<{ Body: { challengeId?: string; signature?: Record<string, Record<string, string>> } }>('/api/v1/wallet/session', async (req, reply) => {
+      const { challengeId, signature } = req.body ?? {};
+      if (typeof challengeId !== 'string' || !uuidPattern.test(challengeId) || !signature || typeof signature !== 'object') {
+        throw new ClearanceError('INVALID_WALLET_PROOF', 'Expected a challenge ID and account signature', 400);
+      }
+      const ch = localChallenges.get(challengeId);
+      if (!ch || ch.expiresAt <= Date.now() || !(await liveChain.verifyWalletMessage({
+        genesisHash,
+        address: ch.account,
+        message: ch.message,
+        signature,
+      }))) {
+        throw new ClearanceError('WALLET_PROOF_REJECTED', 'Wallet proof expired or could not be verified', 401);
+      }
+      localChallenges.delete(challengeId);
+      const token = randomBytes(32).toString('hex');
+      const expiresAtMs = Date.now() + 15 * 60_000;
+      localSessions.set(createHash('sha256').update(token).digest('hex'), { account: ch.account, expiresAt: expiresAtMs });
+      return reply.headers(noStore).send({ token, account: ch.account, expiresAt: new Date(expiresAtMs).toISOString() });
+    });
+
+    app.get('/api/v1/status', async (_req, reply) => {
+      const snapshot = await liveChain.getConsensusSnapshot();
+      return reply.headers(noStore).send({
+        network: 'testnet',
+        checkedAtIso: snapshot.fetchedAtIso,
+        components: {
+          concordiumNode: snapshot.live ? 'operational' : 'unavailable',
+          database: 'not_configured',
+          refundRelayer: hostedExecutionEnabled ? 'configured' : 'not_configured',
+          dossierSigner: cfg.dossierSigningKeyPem ? 'configured' : 'not_configured',
+        },
+        chain: snapshot.live
+          ? {
+              grpcEndpoint: snapshot.grpcEndpoint,
+              protocolVersion: snapshot.protocolVersion,
+              lastFinalizedBlock: snapshot.lastFinalizedBlock,
+              lastFinalizedBlockHeight: snapshot.lastFinalizedBlockHeight,
+              bestBlock: snapshot.bestBlock,
+              pltTokens: snapshot.pltTokens,
+            }
+          : null,
+        contracts: {
+          teurq: `${cfg.contracts.teurq},0`,
+          swarm: `${cfg.contracts.swarm},0`,
+          escrow: `${cfg.contracts.escrow},0`,
+          cis8004: `${cfg.contracts.cis8004},0`,
+        },
+      });
+    });
+
+    app.get('/api/v1/treasury', async (req, reply) => {
+      const account = (await resolveBearerAccount(req.headers.authorization)) ?? buyerAccount;
+      let ccdBalanceMicro: string | null = null;
+      let teurqMinor: string | null = null;
+      try {
+        const acc = await liveChain.lookupAccount(account);
+        if (acc.foundOnChain) ccdBalanceMicro = acc.availableMicroCcd ?? acc.totalMicroCcd ?? '0';
+      } catch {
+        ccdBalanceMicro = null;
+      }
+      try {
+        const bal = await liveChain.getTeurqBalance(cfg.tokenDeployment(), account);
+        teurqMinor = bal.balanceMinor;
+      } catch {
+        teurqMinor = null;
+      }
+      const runs = await listRuns();
+      const settledMinor = runs
+        .filter((r) => r.state === 'released')
+        .reduce((s, r) => s + Number(r.amountMinor || '0'), 0);
+      const refundedMinor = runs
+        .filter((r) => r.state === 'refunded')
+        .reduce((s, r) => s + Number(r.amountMinor || '0'), 0);
+      const ccdNum = ccdBalanceMicro ? Number(ccdBalanceMicro) / 1_000_000 : 0;
+      const teurqNum = teurqMinor ? Number(teurqMinor) : 0;
+      return reply.headers(noStore).send({
+        principalAccount: account,
+        entityName: localOrg.entityName,
+        corporateLei: localOrg.corporateLei,
+        balances: {
+          ccdBalanceMicro,
+          eurqPltReserveMinor: 0,
+          teurqCis2AvailableMinor: teurqNum,
+          totalTreasuryEurMinor: teurqNum,
+          lockedEscrowMinor: 0,
+          settledVolumeMinor: settledMinor,
+          refundedVolumeMinor: refundedMinor,
+          sponsorRemainingCcd: ccdNum,
+          sponsorCapacityCcd: ccdNum,
+        },
+        instruments: localInstruments,
+        sweepPolicy: {
+          principalAccount: account,
+          enabled: false,
+          targetReserveMinor: 0,
+          sweepThresholdMinor: 1_000_000,
+          custodianName: 'Concordium Testnet Direct Custody',
+          custodianIbanMasked: 'TESTNET-CIS2',
+          settlementRail: 'EURQ_PLT',
+          schedule: localSweepSchedule,
+          lastSweepAtIso: '',
+        },
+        movements: runs
+          .filter((r) => r.state === 'released' || r.state === 'refunded')
+          .map((r) => ({
+            movementId: `mov_${r.orderId}`,
+            orderId: Number(r.orderId || 0),
+            direction: r.state === 'refunded' ? 'INFLOW' : 'OUTFLOW',
+            rail: 'cis2_teurq_escrow',
+            counterparty: sellerAccount,
+            amountMinor: Number(r.amountMinor || 0),
+            currency: 'tEURQ',
+            status: r.state,
+            txHash: String(r.details.releaseTxHash ?? r.details.refundTxHash ?? r.details.lockTxHash ?? ''),
+            timestampIso: r.createdAtIso,
+          })),
+        statements: [],
+      });
+    });
+
+    app.post<{ Body: { label?: string; assignedAgentHandle?: string; rail?: 'cis2_teurq_escrow' | 'plt_direct' | 'native_ccd_escrow'; perTxLimitMinor?: number; monthlyLimitMinor?: number; allowedCategories?: string[] } }>('/api/v1/treasury/instruments', async (req, reply) => {
+      const account = (await resolveBearerAccount(req.headers.authorization)) ?? buyerAccount;
+      const label = (req.body?.label ?? '').trim();
+      const perTxLimitMinor = Number(req.body?.perTxLimitMinor ?? 0);
+      const monthlyLimitMinor = Number(req.body?.monthlyLimitMinor ?? 0);
+      if (!label || perTxLimitMinor <= 0 || monthlyLimitMinor < perTxLimitMinor) {
+        throw new ClearanceError('INVALID_INSTRUMENT_LIMITS', 'Valid label and monthlyLimitMinor >= perTxLimitMinor are required', 400);
+      }
+      const instrument = {
+        instrumentId: randomUUID(),
+        principalAccount: account,
+        label,
+        assignedAgentHandle: req.body?.assignedAgentHandle?.trim() || '@base-settlement-demo',
+        rail: req.body?.rail ?? 'cis2_teurq_escrow',
+        perTxLimitMinor,
+        monthlyLimitMinor,
+        spentMonthMinor: 0,
+        allowedCategories: req.body?.allowedCategories ?? ['Telemetry API'],
+        status: 'Active' as const,
+        createdAtIso: new Date().toISOString(),
+      };
+      localInstruments.unshift(instrument);
+      return reply.status(201).headers(noStore).send({ instrument });
+    });
+
+    app.patch<{ Params: { id: string }; Body: { status?: 'Active' | 'Frozen'; perTxLimitMinor?: number; monthlyLimitMinor?: number } }>('/api/v1/treasury/instruments/:id', async (req, reply) => {
+      const found = localInstruments.find((i) => i.instrumentId === req.params.id);
+      if (!found) throw new ClearanceError('INSTRUMENT_NOT_FOUND', 'Instrument not found', 404);
+      if (req.body?.status) found.status = req.body.status;
+      if (typeof req.body?.perTxLimitMinor === 'number') found.perTxLimitMinor = req.body.perTxLimitMinor;
+      if (typeof req.body?.monthlyLimitMinor === 'number') found.monthlyLimitMinor = req.body.monthlyLimitMinor;
+      return reply.headers(noStore).send({ instrument: found });
+    });
+
+    app.patch<{ Body: { schedule?: 'HOURLY' | 'EOD_1700_CET' | 'MANUAL' } }>('/api/v1/treasury/sweep', async (req, reply) => {
+      const account = (await resolveBearerAccount(req.headers.authorization)) ?? buyerAccount;
+      if (req.body?.schedule) localSweepSchedule = req.body.schedule;
+      return reply.headers(noStore).send({
+        sweepPolicy: {
+          principalAccount: account,
+          enabled: false,
+          targetReserveMinor: 0,
+          sweepThresholdMinor: 1_000_000,
+          custodianName: 'Concordium Testnet Direct Custody',
+          custodianIbanMasked: 'TESTNET-CIS2',
+          settlementRail: 'EURQ_PLT',
+          schedule: localSweepSchedule,
+          lastSweepAtIso: '',
+        },
+      });
+    });
+
+    app.get('/api/v1/organization', async (req, reply) => {
+      const account = (await resolveBearerAccount(req.headers.authorization)) ?? buyerAccount;
+      return reply.headers(noStore).send({
+        settings: {
+          principalAccount: account,
+          legalEntityName: localOrg.entityName,
+          corporateLei: localOrg.corporateLei,
+          jurisdiction: 'Concordium Testnet',
+          samlSsoEnabled: localOrg.samlSsoEnabled,
+          samlIdpEntityId: localOrg.samlIdpEntityId,
+          scimDirectorySync: false,
+          hardwarePasskeyRequired: localOrg.hardwarePasskeyRequired,
+          dualControlThresholdMinor: 100_000,
+          dossierRetentionYears: 10,
+          updatedAtIso: localOrg.updatedAtIso,
+        },
+        members: [],
+        operatorSummary: null,
+      });
+    });
+
+    app.patch<{ Body: { legalEntityName?: string; entityName?: string; corporateLei?: string; samlIdpEntityId?: string; samlSsoEnabled?: boolean; hardwarePasskeyRequired?: boolean } }>('/api/v1/organization', async (req, reply) => {
+      const account = (await resolveBearerAccount(req.headers.authorization)) ?? buyerAccount;
+      const body = req.body ?? {};
+      if (typeof body.legalEntityName === 'string' && body.legalEntityName.trim()) localOrg.entityName = body.legalEntityName.trim();
+      else if (typeof body.entityName === 'string' && body.entityName.trim()) localOrg.entityName = body.entityName.trim();
+      if (typeof body.corporateLei === 'string') localOrg.corporateLei = body.corporateLei.trim();
+      if (typeof body.samlIdpEntityId === 'string') localOrg.samlIdpEntityId = body.samlIdpEntityId.trim();
+      if (typeof body.samlSsoEnabled === 'boolean') localOrg.samlSsoEnabled = body.samlSsoEnabled;
+      if (typeof body.hardwarePasskeyRequired === 'boolean') localOrg.hardwarePasskeyRequired = body.hardwarePasskeyRequired;
+      localOrg.updatedAtIso = new Date().toISOString();
+      return reply.headers(noStore).send({
+        settings: {
+          principalAccount: account,
+          legalEntityName: localOrg.entityName,
+          corporateLei: localOrg.corporateLei,
+          jurisdiction: 'Concordium Testnet',
+          samlSsoEnabled: localOrg.samlSsoEnabled,
+          samlIdpEntityId: localOrg.samlIdpEntityId,
+          scimDirectorySync: false,
+          hardwarePasskeyRequired: localOrg.hardwarePasskeyRequired,
+          dualControlThresholdMinor: 100_000,
+          dossierRetentionYears: 10,
+          updatedAtIso: localOrg.updatedAtIso,
+        },
+      });
+    });
+
+    app.get('/api/v1/billing', async (_req, reply) => {
+      const runs = await listRuns();
+      const settledMinor = runs
+        .filter((r) => r.state === 'released')
+        .reduce((s, r) => s + Number(r.amountMinor || '0'), 0);
+      return reply.headers(noStore).send({
+        plan: {
+          tierId: 'testnet-pilot',
+          name: 'Testnet Pilot',
+          monthlyBaseMinor: 0,
+          takeRateBps: 0,
+          includedSponsoredGasTx: 1000,
+          maxSubAgents: 16,
+          dossierRetentionYears: 10,
+        },
+        currentPeriod: {
+          periodLabel: 'Concordium Testnet (No Fee)',
+          settledVolumeMinor: settledMinor,
+          meteredFeeMinor: 0,
+          sponsoredTransactionsCount: runs.length,
+          userGasPaidEurMinor: 0,
+        },
+        invoices: [],
+      });
+    });
+
+    app.get('/api/v1/developers/keys', async (_req, reply) => reply.headers(noStore).send({ keys: localKeys }));
+    app.post<{ Body: { name?: string; label?: string; environment?: 'live' | 'test'; scopes?: string[] } }>('/api/v1/developers/keys', async (req, reply) => {
+      const account = (await resolveBearerAccount(req.headers.authorization)) ?? buyerAccount;
+      const name = (req.body?.name ?? req.body?.label ?? '').trim();
+      if (!name) throw new ClearanceError('INVALID_PORTAL_INPUT', 'API key name is required', 400);
+      const secretKey = `clr_test_${randomBytes(24).toString('hex')}`;
+      const key = {
+        keyId: randomUUID(),
+        principalAccount: account,
+        name,
+        prefix: secretKey.slice(0, 16),
+        environment: req.body?.environment ?? 'test',
+        scopes: req.body?.scopes ?? ['read'],
+        status: 'Active' as const,
+        lastUsedIso: null,
+        createdAtIso: new Date().toISOString(),
+      };
+      localKeys.unshift(key);
+      return reply.status(201).headers(noStore).send({ key, secretKey });
+    });
+    app.post<{ Params: { keyId: string } }>('/api/v1/developers/keys/:keyId/revoke', async (req, reply) => {
+      const found = localKeys.find((k) => k.keyId === req.params.keyId);
+      if (!found) throw new ClearanceError('API_KEY_NOT_FOUND', 'API key not found', 404);
+      found.status = 'Revoked';
+      return reply.headers(noStore).send({ key: found });
+    });
+
+    app.get('/api/v1/developers/logs', async (_req, reply) => reply.headers(noStore).send({ logs: [] }));
+    app.get('/api/v1/developers/webhooks', async (_req, reply) => reply.headers(noStore).send({ endpoints: [], outbox: [] }));
+    app.get('/api/v1/webhooks/outbox', async (_req, reply) => reply.headers(noStore).send({ outbox: [], deliveredCount: 0 }));
+
+    app.get('/api/v1/support/cases', async (_req, reply) => reply.headers(noStore).send({ cases: localCases }));
+    app.post<{ Body: { subject?: string; description?: string; category?: string; severity?: string; requesterEmail?: string; diagnosticRef?: string } }>('/api/v1/support/cases', async (req, reply) => {
+      const account = (await resolveBearerAccount(req.headers.authorization)) ?? buyerAccount;
+      const subject = (req.body?.subject ?? '').trim();
+      const description = (req.body?.description ?? '').trim();
+      if (!subject || !description) throw new ClearanceError('INVALID_PORTAL_INPUT', 'Subject and description are required', 400);
+      const supportCase = {
+        caseId: `CASE-${randomBytes(3).toString('hex').toUpperCase()}`,
+        principalAccount: account,
+        severity: req.body?.severity ?? 'P3',
+        category: req.body?.category ?? 'Escrow SLA',
+        subject,
+        description,
+        requesterEmail: req.body?.requesterEmail ?? '',
+        diagnosticRef: req.body?.diagnosticRef ?? '',
+        status: 'Open' as const,
+        slaTargetMinutes: 240,
+        createdAtIso: new Date().toISOString(),
+      };
+      localCases.unshift(supportCase);
+      return reply.status(201).headers(noStore).send({ supportCase });
+    });
+
+    app.post('/api/v1/compliance/export', async (_req, reply) => {
+      const { bundle, pdf } = await buildHostedDossier();
+      return reply.headers(noStore).send({
+        bundle,
+        pdfBase64: pdf.toString('base64'),
+        pdfByteLength: pdf.byteLength,
+      });
+    });
+
+    app.get('/api/v1/compliance/export.pdf', async (_req, reply) => {
+      const { pdf } = await buildHostedDossier();
+      return reply
+        .headers(noStore)
+        .header('Content-Type', 'application/pdf')
+        .header('Content-Disposition', 'attachment; filename="clearance-article12-dossier.pdf"')
+        .send(pdf);
+    });
+
+    app.post('/api/v1/compliance/verify', async (req, reply) => {
+      return reply.headers(noStore).send(verifySignedDossier(req.body as SignedArticle12Dossier));
+    });
+  }
 }
