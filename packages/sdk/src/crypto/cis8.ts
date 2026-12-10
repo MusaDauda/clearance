@@ -87,8 +87,8 @@ export function encodeConcordiumAccount(raw32: Uint8Array): string {
 }
 
 function writeLengthPrefixed(bytes: Uint8Array): Buffer {
-  const header = Buffer.alloc(2);
-  header.writeUInt16LE(bytes.length, 0);
+  const header = Buffer.alloc(4);
+  header.writeUInt32LE(bytes.length, 0);
   return Buffer.concat([header, Buffer.from(bytes)]);
 }
 
@@ -115,6 +115,8 @@ export function buildCis8CanonicalPayload(input: Cis8CanonicalInput): Uint8Array
   const namespaceBytes = writeLengthPrefixed(Buffer.from(input.namespace, 'utf8'));
   const keyTypeBytes = writeLengthPrefixed(Buffer.from(input.keyType, 'utf8'));
   const pubKeyBytes = writeLengthPrefixed(Buffer.from(stripHexPrefix(input.publicKeyHex), 'hex'));
+  const scheme = input.keyType === 'ed25519' ? 'solana-ed25519' : 'ethereum-personal-sign';
+  const schemeBytes = writeLengthPrefixed(Buffer.from(scheme, 'utf8'));
 
   const contractBuf = Buffer.alloc(16);
   contractBuf.writeBigUInt64LE(input.cis8Contract.index, 0);
@@ -129,11 +131,13 @@ export function buildCis8CanonicalPayload(input: Cis8CanonicalInput): Uint8Array
     Buffer.concat([
       prefix,
       Buffer.from(accountBytes),
+      contractBuf,
+      genesisBuf,
+      namespaceBytes,
       namespaceBytes,
       keyTypeBytes,
       pubKeyBytes,
-      contractBuf,
-      genesisBuf,
+      schemeBytes,
     ]),
   );
 }

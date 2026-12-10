@@ -3,5 +3,7 @@ packages:
   - "apps/*"
 
 allowBuilds:
+  bufferutil: false
   esbuild: true
   protobufjs: true
+  utf-8-validate: false
