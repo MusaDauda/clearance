@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { Pool } from 'pg';
+import { createLivePool } from '../db/pg-pool.js';
 import { ClearanceError, type ConcordiumLiveBridge, type TestnetRegistryDeployment, type TestnetTeurqDeployment } from '@clearance/sdk';
 import { LiveCheckoutStore } from '../db/live-checkout.js';
 import { LiveEscrowOrderStore } from '../db/live-escrow-orders.js';
@@ -41,7 +41,7 @@ export function registerLiveWalletRoutes(
   reputationIndex = 0n,
   options?: { dossierSigningKeyPem?: string; swarmIndex?: bigint },
 ) {
-  const pool = new Pool({ connectionString: config.databaseUrl, max: 5, connectionTimeoutMillis: 2000 });
+  const pool = createLivePool(config.databaseUrl);
   const operations = new LiveOperationStore(config.databaseUrl);
   const checkoutStore = new LiveCheckoutStore(config.databaseUrl);
   const portalStore = new LivePortalStore(config.databaseUrl);

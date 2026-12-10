@@ -6,7 +6,8 @@ import { buildServer, buildTestnetServer } from './server.js';
 const config = loadConfig();
 const webRoot = process.env.CLEARANCE_WEB_ROOT;
 if (!config.offlineMode && config.databaseUrl) {
-  const applied = await runLiveMigrations(config.databaseUrl);
+  const migrationUrl = process.env.DATABASE_URL_UNPOOLED?.trim() || config.databaseUrl;
+  const applied = await runLiveMigrations(migrationUrl);
   if (applied.length > 0) {
     console.log(`Applied ${applied.length} live database migration(s): ${applied.join(', ')}`);
   }

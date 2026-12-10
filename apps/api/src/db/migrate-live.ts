@@ -1,4 +1,5 @@
-import { Pool } from 'pg';
+import type { Pool } from 'pg';
+import { createLivePool } from './pg-pool.js';
 
 export interface LiveMigration {
   readonly id: string;
@@ -386,13 +387,7 @@ export const LIVE_MIGRATIONS: readonly LiveMigration[] = [
 ];
 
 export async function runLiveMigrations(databaseUrl: string, existingPool?: Pool): Promise<string[]> {
-  const useSsl = databaseUrl.includes('sslmode=require') || process.env.RENDER === 'true';
-  const pool = existingPool ?? new Pool({
-    connectionString: databaseUrl,
-    max: 2,
-    connectionTimeoutMillis: 10_000,
-    ...(useSsl ? { ssl: { rejectUnauthorized: false } } : {}),
-  });
+  const pool = existingPool ?? createLivePool(databaseUrl, { max: 2, connectionTimeoutMillis: 25_000 });
 
   const applied: string[] = [];
   const client = await pool.connect();

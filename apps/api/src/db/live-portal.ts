@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { ClearanceError } from '@clearance/sdk';
-import { Pool, type PoolClient } from 'pg';
+import type { Pool, PoolClient } from 'pg';
+import { createLivePool } from './pg-pool.js';
 
 export interface LiveOrganizationRecord {
   principal_account: string;
@@ -51,7 +52,7 @@ export class LivePortalStore {
   private readonly pool: Pool;
 
   constructor(databaseUrl: string) {
-    this.pool = new Pool({ connectionString: databaseUrl, max: 5, connectionTimeoutMillis: 2000 });
+    this.pool = createLivePool(databaseUrl);
   }
 
   async getOrInitOrg(principal: string): Promise<LiveOrganizationRecord> {

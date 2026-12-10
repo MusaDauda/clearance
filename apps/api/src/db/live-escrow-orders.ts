@@ -1,5 +1,6 @@
 import { ClearanceError } from '@clearance/sdk';
-import { Pool, type PoolClient } from 'pg';
+import type { Pool, PoolClient } from 'pg';
+import { createLivePool } from './pg-pool.js';
 
 export type LiveEscrowOrderState = 'locked' | 'committed' | 'released' | 'refunded';
 
@@ -40,7 +41,7 @@ export class LiveEscrowOrderStore {
   private readonly pool: Pool;
 
   constructor(databaseUrl: string) {
-    this.pool = new Pool({ connectionString: databaseUrl, max: 5, connectionTimeoutMillis: 2000 });
+    this.pool = createLivePool(databaseUrl);
   }
 
   async recordLocked(principal: string, input: RecordLockedOrderInput): Promise<LiveEscrowOrderRecord> {
