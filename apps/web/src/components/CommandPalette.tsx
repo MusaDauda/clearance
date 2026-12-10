@@ -52,7 +52,7 @@ export function CommandPalette({
   onOpenChange: (open: boolean) => void;
   onNavigate: (route: RoutePath) => void;
   onOpenKillSwitch: () => void;
-  onResetDemo: () => void;
+  onResetDemo?: () => void;
   onQuickFaucet?: () => void;
   onQuickDelegate?: () => void;
 }) {
@@ -101,24 +101,24 @@ export function CommandPalette({
         run: onQuickFaucet,
       });
     }
-    items.push(
-      {
-        id: 'act-kill',
-        label: 'Trigger Emergency Swarm Kill Switch',
-        group: 'Actions',
-        hint: 'Cmd+Shift+K',
-        icon: OctagonAlert,
-        run: onOpenKillSwitch,
-      },
-      {
+    items.push({
+      id: 'act-kill',
+      label: 'Trigger Emergency Swarm Kill Switch',
+      group: 'Actions',
+      hint: 'Cmd+Shift+K',
+      icon: OctagonAlert,
+      run: onOpenKillSwitch,
+    });
+    if (onResetDemo) {
+      items.push({
         id: 'act-reset',
         label: 'Reset Demo Fixtures & Restore Swarm',
         group: 'Actions',
         hint: 'Seed state',
         icon: RefreshCw,
         run: onResetDemo,
-      },
-    );
+      });
+    }
     return items;
   }, [onNavigate, onOpenKillSwitch, onResetDemo, onQuickFaucet, onQuickDelegate]);
 

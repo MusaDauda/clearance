@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Coins, ExternalLink, Pause, Play, Plus, Search } from 'lucide-react';
 import { api, type SpendInstrumentItem } from '@/lib/api';
-import { connectBrowserWallet, signWalletMessage, submitTeurqWalletMint, useConcordiumWallet } from '@/lib/wallet';
+import { connectBrowserWallet, submitTeurqWalletMint, useConcordiumWallet } from '@/lib/wallet';
+import { ensureLiveSession } from '@/lib/live-session';
 import { formatEurMinor, shortHash } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -131,12 +132,8 @@ export function TreasuryView({
         let intent = JSON.parse(sessionStorage.getItem(intentKey) ?? 'null') as { key: string; operationId?: string; txHash?: string } | null;
         let sessionToken: string | undefined;
         if (faucet.data.authenticatedOperations && !txHash) {
-          const challenge = await api.walletChallenge(address);
-          if (!challenge.ok) throw new Error(challenge.data.message || 'Could not start wallet sign-in.');
-          const signature = await signWalletMessage(address, challenge.data.message);
-          const session = await api.walletSession(challenge.data.challengeId, signature);
-          if (!session.ok || session.data.account !== address) throw new Error(session.data.message ?? 'Wallet sign-in failed.');
-          sessionToken = session.data.token;
+          const session = await ensureLiveSession(address);
+          sessionToken = session.token;
           if (!intent) {
             intent = { key: crypto.randomUUID() };
             sessionStorage.setItem(intentKey, JSON.stringify(intent));

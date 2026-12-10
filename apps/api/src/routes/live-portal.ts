@@ -1,6 +1,8 @@
 import { isIP } from 'node:net';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { ClearanceError, type ConcordiumLiveBridge } from '@clearance/sdk';
+import { ClearanceError, type ConcordiumLiveBridge, type TestnetTeurqDeployment } from '@clearance/sdk';
+import type { LiveCheckoutStore } from '../db/live-checkout.js';
+import type { LiveEscrowOrderStore } from '../db/live-escrow-orders.js';
 import type {
   LiveApiKeyRecord,
   LiveOrganizationRecord,
@@ -18,6 +20,11 @@ export interface LivePortalStatusSources {
   pingDatabase: () => Promise<void>;
   signers: { refundRelayer: boolean; dossierSigner: boolean };
   contracts: Record<string, string | null>;
+  telemetry?: {
+    checkoutStore: LiveCheckoutStore;
+    escrowOrders: LiveEscrowOrderStore | null;
+    tokenDeployment: () => TestnetTeurqDeployment;
+  };
 }
 
 const iso = (value: Date | string | null) => (value === null ? null : new Date(value).toISOString());
@@ -260,6 +267,103 @@ export function registerLivePortalRoutes(
         pltTokens: snapshot.pltTokens,
       } : null,
       contracts: status.contracts,
+    });
+  });
+
+  app.get('/api/v1/telemetry', async (req, reply) => {
+    const account = await authenticatedAccount(req);
+    const [snapshot, org, policy, orders] = await Promise.all([
+      liveChain.getConsensusSnapshot(),
+      store.getOrInitOrg(account),
+      status.telemetry ? status.telemetry.checkoutStore.getOrInitPolicy(account) : Promise.resolve(null),
+      status.telemetry?.escrowOrders ? status.telemetry.escrowOrders.listByPrincipal(account) : Promise.resolve([]),
+    ]);
+
+    let teurqBalanceMinor = 0;
+    if (status.telemetry) {
+      try {
+        const bal = await liveChain.getTeurqBalance(status.telemetry.tokenDeployment(), account);
+        teurqBalanceMinor = Number(bal.balanceMinor);
+      } catch {
+        teurqBalanceMinor = 0;
+      }
+    }
+
+    let lockedEscrowMinor = 0;
+    let settledVolumeMinor = 0;
+    let refundedVolumeMinor = 0;
+    for (const order of orders) {
+      const amt = Number(order.amount_minor);
+      if (order.state === 'locked' || order.state === 'committed') lockedEscrowMinor += amt;
+      else if (order.state === 'released') settledVolumeMinor += amt;
+      else if (order.state === 'refunded') refundedVolumeMinor += amt;
+    }
+
+    return reply.headers(noStore).send({
+      network: 'testnet',
+      offlineMode: false,
+      finalitySeconds: 2,
+      latestBlockHeight: snapshot.lastFinalizedBlockHeight,
+      latestBlockHash: snapshot.lastFinalizedBlock,
+      resolverMode: 'grpc_direct_fallback',
+      mcpFailoverCount: 0,
+      grpcEndpoint: snapshot.grpcEndpoint,
+      principal: {
+        principalAccount: account,
+        entityName: org.entity_name || account.slice(0, 10),
+        corporateLei: org.corporate_lei || 'UNREGISTERED',
+        jurisdiction: '',
+        network: 'testnet',
+        leiCredentialHash: '',
+        badgeId: status.contracts.cis8004 ?? '',
+        credentialRegistrationId: '',
+        identityProviderIndex: 0,
+        teurqBalanceMinor,
+        autoSpendCapMinor: Number(policy?.auto_spend_cap_minor ?? 100000),
+        dailySwarmCapMinor: Number(policy?.daily_swarm_cap_minor ?? 1000000),
+        allowedCountries: policy?.allowed_countries ?? [],
+        minimumAgeYears: policy?.minimum_age_years ?? 18,
+        swarmEpoch: policy?.kill_switch_epoch ?? 1,
+        globalKillSwitch: policy?.paused ?? false,
+        lastKillSwitchAtIso: null,
+        onboardingCompleted: Boolean(org.entity_name || orders.length > 0),
+      },
+      principals: [
+        {
+          principalAccount: account,
+          entityName: org.entity_name || account.slice(0, 10),
+          corporateLei: org.corporate_lei || 'UNREGISTERED',
+          jurisdiction: '',
+        },
+      ],
+      activeSubAgents: 0,
+      totalSubAgents: 0,
+      maxSubAgents: 25,
+      pendingApprovals: 0,
+      sponsorTank: {
+        sponsorAccount: account,
+        remainingCcd: 0,
+        capacityCcd: 0,
+        maxTxPerHour: 0,
+        maxExpirySeconds: 35,
+      },
+      treasuryMetrics: {
+        availableMinor: teurqBalanceMinor,
+        lockedEscrowMinor,
+        settledVolumeMinor,
+        refundedVolumeMinor,
+        spentTodayMinor: settledVolumeMinor,
+        blockedThreatsCount: 0,
+        cashflowSeries: [],
+      },
+      contracts: {
+        cis8: status.contracts.cis8 ?? '',
+        cis8004: status.contracts.cis8004 ?? '',
+        swarmRegistry: status.contracts.swarmRegistry ?? '',
+        cis2Teurq: status.contracts.teurq ?? '',
+        escrow: status.contracts.escrow ?? '',
+        reputation: status.contracts.reputation ?? '',
+      },
     });
   });
 }

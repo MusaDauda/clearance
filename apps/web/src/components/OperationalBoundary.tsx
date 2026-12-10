@@ -24,7 +24,7 @@ export function OperationalBoundary({
   state: OperationalState;
   sectionTitle: string;
   onRecover: () => void;
-  onResetDemo: () => void;
+  onResetDemo?: () => void;
   children: React.ReactNode;
 }) {
   if (state === 'loading') {
@@ -54,9 +54,11 @@ export function OperationalBoundary({
           description="Connect a Concordium Testnet Principal account and mint 10,000.00 tEURQ or load the verified Base and Solana demo swarm fixture."
           actions={
             <>
-              <Button variant="default" size="sm" onClick={onResetDemo}>
-                Load Verified Demo Fixture
-              </Button>
+              {onResetDemo && (
+                <Button variant="default" size="sm" onClick={onResetDemo}>
+                  Load Verified Demo Fixture
+                </Button>
+              )}
               <Button variant="outline" size="sm" onClick={onRecover}>
                 Return to Live View
               </Button>
@@ -131,9 +133,11 @@ export function OperationalBoundary({
                 does not match the Principal owner or the emergency kill switch froze the active epoch.
               </AlertDescription>
             </div>
-            <Button variant="outline" size="sm" onClick={onResetDemo}>
-              Restore Active Session
-            </Button>
+            {onResetDemo && (
+              <Button variant="outline" size="sm" onClick={onResetDemo}>
+                Restore Active Session
+              </Button>
+            )}
           </div>
         </Alert>
       </div>

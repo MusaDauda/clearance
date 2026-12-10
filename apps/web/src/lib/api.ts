@@ -1,3 +1,5 @@
+import { clearLiveSession, getLiveSessionToken } from './live-session';
+
 export type PublicRoutePath =
   | '/'
   | '/home'
@@ -275,10 +277,21 @@ export interface ApiFetchResult<T> {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<ApiFetchResult<T>> {
+  const token = getLiveSessionToken();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...((init?.headers as Record<string, string> | undefined) ?? {}),
+  };
+  if (token && !headers.Authorization && !headers.authorization) {
+    headers.Authorization = `Bearer ${token}`;
+  }
   const res = await fetch(path, {
     ...init,
-    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
+    headers,
   });
+  if (res.status === 401 && token) {
+    clearLiveSession();
+  }
   const data = (await res.json()) as T;
   return { status: res.status, ok: res.ok, data };
 }
@@ -352,6 +365,7 @@ export const api = {
     getJson<{ escrows: EscrowItem[]; contract: string; tokenContract: string }>(
       `/api/v1/escrow${principal ? `?principal=${encodeURIComponent(principal)}` : ''}`,
     ),
+  liveEscrows: () => getJson<{ orders: Array<Record<string, unknown>> }>('/api/v1/wallet/escrow-locks'),
   reputation: () =>
     getJson<{ contract: string; sellers: SellerReputationItem[]; totalReviews: number }>(
       '/api/v1/reputation',

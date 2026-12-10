@@ -105,9 +105,15 @@ export function registerLiveWalletRoutes(
     contracts: {
       teurq: teurqIndex ? `${teurqIndex},0` : null,
       escrow: escrowDeployment ? `${escrowDeployment.index},0` : null,
+      swarmRegistry: options?.swarmIndex ? `${options.swarmIndex},0` : null,
       cis8: registryDeployment ? `${registryDeployment.cis8.index},0` : null,
       cis8004: registryDeployment ? `${registryDeployment.cis8004.index},0` : null,
       reputation: reputationIndex ? `${reputationIndex},0` : null,
+    },
+    telemetry: {
+      checkoutStore,
+      escrowOrders,
+      tokenDeployment,
     },
   });
   if (escrowDeployment && escrowOrders) {
