@@ -13,3 +13,5 @@ export * from './compliance/dossier.js';
 export * from './lei/issuer.js';
 export * from './agent/client.js';
 export * from './chain/concordium-live.js';
+export * from './chain/testnet-agent-registry.js';
+export * from './chain/testnet-escrow.js';

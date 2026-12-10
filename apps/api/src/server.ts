@@ -89,7 +89,14 @@ export function buildTestnetServer(config: AppConfig, webRoot?: string): Fastify
       databaseUrl: config.databaseUrl,
       walletOrigin: config.walletOrigin,
       genesisHash: config.genesisHash,
-    }, liveChain, () => readTeurqDeployment(config));
+    }, liveChain, () => readTeurqDeployment(config),
+    config.cis8ModuleReference && config.cis8004ModuleReference ? {
+      genesisHash: config.genesisHash,
+      cis8: { index: config.contracts.cis8, moduleReference: config.cis8ModuleReference },
+      cis8004: { index: config.contracts.cis8004, moduleReference: config.cis8004ModuleReference },
+    } : undefined, config.escrowModuleReference ? {
+      index: config.contracts.escrow, moduleReference: config.escrowModuleReference,
+    } : undefined);
   }
   if (webRoot) {
     app.register(fastifyStatic, { root: webRoot, wildcard: false, index: false, dotfiles: 'deny' });

@@ -1,8 +1,10 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Pool } from 'pg';
-import { ClearanceError, type ConcordiumLiveBridge, type TestnetTeurqDeployment } from '@clearance/sdk';
+import { ClearanceError, type ConcordiumLiveBridge, type TestnetRegistryDeployment, type TestnetTeurqDeployment } from '@clearance/sdk';
 import { LiveOperationStore } from '../db/live-operations.js';
+import { registerLiveRegistryRoutes } from './live-registry.js';
+import { registerLiveEscrowRoutes } from './live-escrow.js';
 
 const accountPattern = /^[1-9A-HJ-NP-Za-km-z]{45,55}$/;
 const uuidPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
@@ -23,6 +25,8 @@ export function registerLiveWalletRoutes(
   config: { databaseUrl: string; walletOrigin: string; genesisHash: string },
   chain: ConcordiumLiveBridge,
   tokenDeployment: () => TestnetTeurqDeployment,
+  registryDeployment?: TestnetRegistryDeployment,
+  escrowDeployment?: { index: bigint; moduleReference: string },
 ) {
   const pool = new Pool({ connectionString: config.databaseUrl, max: 5, connectionTimeoutMillis: 2000 });
   const operations = new LiveOperationStore(config.databaseUrl);
@@ -35,7 +39,7 @@ export function registerLiveWalletRoutes(
   }
 
   async function authenticatedAccount(req: FastifyRequest): Promise<string> {
-    checkOrigin(req);
+    if (req.method !== 'GET' || req.headers.origin !== undefined) checkOrigin(req);
     const token = /^Bearer ([0-9a-f]{64})$/.exec(req.headers.authorization ?? '')?.[1];
     if (token) {
       const { rows: [session] } = await pool.query<{ account: string }>(
@@ -43,6 +47,14 @@ export function registerLiveWalletRoutes(
       if (session) return session.account;
     }
     throw new ClearanceError('WALLET_SESSION_REQUIRED', 'A valid wallet session is required', 401);
+  }
+
+  if (registryDeployment) {
+    registerLiveRegistryRoutes(app, operations, chain.agentRegistry(registryDeployment), authenticatedAccount);
+  }
+  if (escrowDeployment) {
+    const token = tokenDeployment();
+    registerLiveEscrowRoutes(app, operations, chain.escrowVerifier({ escrow: escrowDeployment, token }), authenticatedAccount, escrowDeployment);
   }
 
   const mintAction = 'teurq-faucet-mint';

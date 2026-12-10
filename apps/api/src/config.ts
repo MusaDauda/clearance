@@ -10,6 +10,9 @@ export interface AppConfig {
   readonly grpcTimeoutMs: number;
   readonly genesisHash: string;
   readonly teurqModuleReference?: string;
+  readonly cis8ModuleReference?: string;
+  readonly cis8004ModuleReference?: string;
+  readonly escrowModuleReference?: string;
   readonly agentRegistryMcpUrl: string;
   readonly web3IdVerifierUrl: string;
   readonly contracts: {
@@ -43,6 +46,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       env.CONCORDIUM_GENESIS_HASH ??
       '4221332d34e1694168c2a0c0b3fd0f273809612cb13d000d5c2e00e85f50f796',
     teurqModuleReference: env.CIS2_TEURQ_MODULE_REFERENCE?.trim().toLowerCase(),
+    cis8ModuleReference: env.CIS8_MODULE_REFERENCE?.trim().toLowerCase(),
+    cis8004ModuleReference: env.CIS8004_MODULE_REFERENCE?.trim().toLowerCase(),
+    escrowModuleReference: env.ESCROW_MODULE_REFERENCE?.trim().toLowerCase(),
     agentRegistryMcpUrl:
       env.AGENT_REGISTRY_MCP_URL ?? 'https://agent-registry-mcp.concordium.com',
     web3IdVerifierUrl:

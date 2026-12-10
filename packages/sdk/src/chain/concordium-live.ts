@@ -26,6 +26,8 @@ import {
 import { ConcordiumGRPCNodeClient, credentials } from '@concordium/web-sdk/nodejs';
 import { canonicalizeJson, sha256Hex } from '../crypto/jcs.js';
 import { ClearanceError } from '../types.js';
+import { TestnetAgentRegistry, type TestnetRegistryDeployment } from './testnet-agent-registry.js';
+import { TestnetEscrowVerifier, type TestnetEscrowDeployment } from './testnet-escrow.js';
 
 export interface LiveConsensusSnapshot {
   readonly live: boolean;
@@ -181,6 +183,16 @@ export class ConcordiumLiveBridge {
       );
     }
     return this.sharedClient;
+  }
+
+  agentRegistry(deployment: TestnetRegistryDeployment): TestnetAgentRegistry {
+    if (this.network !== 'testnet') throw new ClearanceError('WRONG_CHAIN', 'Agent registration requires Concordium Testnet', 503);
+    return new TestnetAgentRegistry(this.createClient(), deployment);
+  }
+
+  escrowVerifier(deployment: TestnetEscrowDeployment) {
+    if (this.network !== 'testnet') throw new ClearanceError('WRONG_CHAIN', 'The escrow verifier requires Testnet', 503);
+    return new TestnetEscrowVerifier(this.createClient(), deployment);
   }
 
   async verifyWalletMessage(input: {
