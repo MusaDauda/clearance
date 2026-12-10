@@ -23,6 +23,7 @@ import { registerDeveloperRoutes } from './routes/developers.js';
 import { registerCompanyRoutes } from './routes/company.js';
 import { readTeurqDeployment, registerChainReadRoutes, registerChainRoutes } from './routes/chain.js';
 import { registerLiveWalletRoutes } from './routes/live-wallet.js';
+import { createOperatorRefundRelayer } from './workers/operator-refund-relayer.js';
 
 export interface BuiltServer {
   readonly app: FastifyInstance;
@@ -85,6 +86,16 @@ export function buildTestnetServer(config: AppConfig, webRoot?: string): Fastify
     if (new URL(config.walletOrigin).origin !== config.walletOrigin) {
       throw new Error('CLEARANCE_WALLET_ORIGIN must be an exact origin without a path or trailing slash');
     }
+    const slaRefundRelayer = config.escrowModuleReference && config.operatorAccount && config.operatorSigningKeyHex
+      ? {
+          submitRefund: createOperatorRefundRelayer({
+            liveChain,
+            escrowContractIndex: config.contracts.escrow,
+            operatorAccount: config.operatorAccount,
+            operatorSigningKeyHex: config.operatorSigningKeyHex,
+          }),
+        }
+      : undefined;
     registerLiveWalletRoutes(app, {
       databaseUrl: config.databaseUrl,
       walletOrigin: config.walletOrigin,
@@ -96,7 +107,10 @@ export function buildTestnetServer(config: AppConfig, webRoot?: string): Fastify
       cis8004: { index: config.contracts.cis8004, moduleReference: config.cis8004ModuleReference },
     } : undefined, config.escrowModuleReference ? {
       index: config.contracts.escrow, moduleReference: config.escrowModuleReference,
-    } : undefined, undefined, config.contracts.reputation);
+    } : undefined, slaRefundRelayer, config.contracts.reputation, {
+      dossierSigningKeyPem: config.dossierSigningKeyPem,
+      swarmIndex: config.contracts.swarmRegistry,
+    });
   }
   if (webRoot) {
     app.register(fastifyStatic, { root: webRoot, wildcard: false, index: false, dotfiles: 'deny' });

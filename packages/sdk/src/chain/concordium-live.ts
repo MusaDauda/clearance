@@ -993,4 +993,52 @@ export class ConcordiumLiveBridge {
       ccdscanUrl: `${this.ccdscanBaseUrl}/?dcount=1&dentity=transaction&dhash=${txHash}`,
     };
   }
+
+  async submitTimeoutRefund(params: {
+    escrowContractIndex: bigint;
+    operatorAccount: string;
+    operatorSigningKeyHex: string;
+    parameterHex: string;
+    expiry: string;
+  }): Promise<{ txHash: string; senderAccount: string }> {
+    const cleanKey = params.operatorSigningKeyHex.trim().replace(/^0x/i, '');
+    if (!/^[0-9a-fA-F]{64}$/.test(cleanKey)) {
+      throw new ClearanceError('INVALID_SIGNER_KEY', 'Operator signing key must be 64 hex characters', 400);
+    }
+    const sender = AccountAddress.fromBase58(params.operatorAccount);
+    const signer = buildBasicAccountSigner(cleanKey);
+    const client = this.createClient();
+    const { nonce } = await client.getNextAccountNonce(sender);
+
+    const signable = Transaction.updateContract(
+      {
+        amount: CcdAmount.zero(),
+        address: ContractAddress.create(params.escrowContractIndex, 0n),
+        receiveName: ReceiveName.fromString('clearance_escrow.claim_timeout_refund'),
+        message: Parameter.fromHexString(params.parameterHex),
+      },
+      Energy.create(12_000n),
+    )
+      .addMetadata({
+        sender,
+        nonce,
+        expiry: TransactionExpiry.fromDate(new Date(params.expiry)),
+      })
+      .build();
+
+    const finalized = await Transaction.signAndFinalize(signable, signer);
+    const txHashObj = await client.sendTransaction(finalized);
+    const txHash = txHashObj.toString();
+
+    const deadline = Date.now() + 45_000;
+    while (Date.now() < deadline) {
+      const status = await client.getBlockItemStatus(txHashObj);
+      if (status.status === 'finalized') {
+        return { txHash, senderAccount: params.operatorAccount };
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    }
+
+    throw new ClearanceError('ESCROW_AWAITING_FINALITY', 'Timeout refund did not finalize before poll deadline', 409);
+  }
 }

@@ -39,6 +39,7 @@ export function registerLiveWalletRoutes(
   escrowDeployment?: { index: bigint; moduleReference: string },
   slaRefundRelayer?: Pick<LiveSlaWatcherOptions, 'submitRefund'>,
   reputationIndex = 0n,
+  options?: { dossierSigningKeyPem?: string; swarmIndex?: bigint },
 ) {
   const pool = new Pool({ connectionString: config.databaseUrl, max: 5, connectionTimeoutMillis: 2000 });
   const operations = new LiveOperationStore(config.databaseUrl);
@@ -83,11 +84,15 @@ export function registerLiveWalletRoutes(
     escrow: escrowDeployment?.index ?? 0n,
     teurq: teurqIndex,
     cis8004: registryDeployment?.cis8004.index ?? 0n,
+    swarm: options?.swarmIndex,
   });
   registerLiveTreasuryRoutes(app, treasuryStore, chain, authenticatedAccount, tokenDeployment, escrowOrders);
   registerLiveReputationAndComplianceRoutes(app, reputationStore, escrowOrders, chain, authenticatedAccount, {
     reputation: reputationIndex,
     cis8004: registryDeployment?.cis8004.index ?? 0n,
+  }, {
+    dossierSigningKeyPem: options?.dossierSigningKeyPem,
+    portalStore,
   });
   registerLivePortalRoutes(app, portalStore, chain, authenticatedAccount, {
     pingDatabase: async () => {
@@ -95,7 +100,7 @@ export function registerLiveWalletRoutes(
     },
     signers: {
       refundRelayer: Boolean(slaRefundRelayer?.submitRefund),
-      dossierSigner: false,
+      dossierSigner: Boolean(options?.dossierSigningKeyPem),
     },
     contracts: {
       teurq: teurqIndex ? `${teurqIndex},0` : null,
