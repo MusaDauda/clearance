@@ -28,6 +28,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardDescription, CardHeader, CardPanel, CardTitle } from '@/components/ui/card';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/feedback';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { HostedTestnetPanel } from './HostedTestnetPanel';
 
 export function OverviewView({
   telemetry,
@@ -189,7 +190,7 @@ export function OverviewView({
             </CardPanel>
           </Card>
         </div>
-        <p className="text-sm text-muted-foreground">Agent activity, approvals, and settlement totals are still being connected to Testnet.</p>
+        <HostedTestnetPanel />
       </div>
     );
   }

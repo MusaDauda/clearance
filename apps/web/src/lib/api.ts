@@ -270,6 +270,58 @@ export interface AuditEventItem {
   createdAtIso: string;
 }
 
+export interface HostedAgentItem {
+  alias: string;
+  namespace: 'eip155:84532' | 'solana:devnet';
+  label: string;
+  badgeId: string;
+  publicKeyHex: string;
+  perTxCapMinor: string;
+  dailyCapMinor: string;
+  revoked: boolean;
+  revokedReason: string | null;
+  nativeProof: { txHash?: string; signature?: string; agentAddress: string; explorerUrl?: string } | null;
+}
+
+export interface HostedRunItem {
+  runId: string;
+  action: string;
+  agentAlias: string;
+  orderId: string;
+  amountMinor: string;
+  state: 'pending_approval' | 'released' | 'refunded' | 'blocked';
+  details: Record<string, unknown>;
+  createdAtIso: string;
+}
+
+export interface HostedManifestReceipt {
+  label: string;
+  agentAlias: string;
+  orderId: string;
+  amountMinor: string;
+  outcome: string;
+  approvalTxHash: string | null;
+  lockTxHash: string;
+  commitTxHash: string | null;
+  terminalTxHash: string;
+  ccdscanUrl: string;
+}
+
+export interface HostedOverviewResponse {
+  network: string;
+  hostedExecutionEnabled: boolean;
+  dossierSignerEnabled: boolean;
+  buyerAccount: string;
+  sellerAccount: string;
+  sellerBadgeId: string;
+  balances: { buyerTeurqMinor: string | null; sellerTeurqMinor: string | null };
+  chain: { live: boolean; lastFinalizedBlock: string; lastFinalizedBlockHeight: number };
+  contracts: { teurq: string; swarm: string; escrow: string; cis8004: string };
+  agents: HostedAgentItem[];
+  runs: HostedRunItem[];
+  verifiedManifestReceipts: HostedManifestReceipt[];
+}
+
 export interface ApiFetchResult<T> {
   status: number;
   ok: boolean;
@@ -366,6 +418,18 @@ export const api = {
       `/api/v1/escrow${principal ? `?principal=${encodeURIComponent(principal)}` : ''}`,
     ),
   liveEscrows: () => getJson<{ orders: Array<Record<string, unknown>> }>('/api/v1/wallet/escrow-locks'),
+  hostedOverview: () => getJson<HostedOverviewResponse>('/api/v1/hosted/overview'),
+  hostedUnderCapOrder: () => postJson<{ run?: HostedRunItem; message?: string; code?: string }>('/api/v1/hosted/orders/under-cap', {}),
+  hostedOverCapOrder: () => postJson<{ run?: HostedRunItem; message?: string; code?: string }>('/api/v1/hosted/orders/over-cap', {}),
+  hostedApproveOrder: (orderId: string) =>
+    postJson<{ run?: HostedRunItem; message?: string; code?: string }>(`/api/v1/hosted/orders/${encodeURIComponent(orderId)}/approve`, {}),
+  hostedTimeoutRefund: () => postJson<{ run?: HostedRunItem; message?: string; code?: string }>('/api/v1/hosted/orders/timeout-refund', {}),
+  hostedRevokeAgent: (alias: string, reason?: string) =>
+    postJson<{ alias: string; revoked: boolean; message?: string }>(`/api/v1/hosted/agents/${encodeURIComponent(alias)}/revoke`, { reason }),
+  hostedRestoreAgent: (alias: string) =>
+    postJson<{ alias: string; revoked: boolean; message?: string }>(`/api/v1/hosted/agents/${encodeURIComponent(alias)}/restore`, {}),
+  hostedExportDossier: () =>
+    postJson<{ bundle?: Record<string, unknown>; pdfBase64?: string; pdfByteLength?: number; message?: string; code?: string }>('/api/v1/hosted/dossier/export', {}),
   reputation: () =>
     getJson<{ contract: string; sellers: SellerReputationItem[]; totalReviews: number }>(
       '/api/v1/reputation',
