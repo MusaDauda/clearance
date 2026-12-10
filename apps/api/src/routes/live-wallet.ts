@@ -5,9 +5,11 @@ import { ClearanceError, type ConcordiumLiveBridge, type TestnetRegistryDeployme
 import { LiveCheckoutStore } from '../db/live-checkout.js';
 import { LiveEscrowOrderStore } from '../db/live-escrow-orders.js';
 import { LiveOperationStore } from '../db/live-operations.js';
+import { LiveTreasuryStore } from '../db/live-treasury.js';
 import { registerLiveCheckoutRoutes } from './live-checkout.js';
 import { registerLiveRegistryRoutes } from './live-registry.js';
 import { registerLiveEscrowRoutes } from './live-escrow.js';
+import { registerLiveTreasuryRoutes } from './live-treasury.js';
 import { LiveSlaWatcher, type LiveSlaWatcherOptions } from '../workers/live-sla-watcher.js';
 
 const accountPattern = /^[1-9A-HJ-NP-Za-km-z]{45,55}$/;
@@ -36,11 +38,12 @@ export function registerLiveWalletRoutes(
   const pool = new Pool({ connectionString: config.databaseUrl, max: 5, connectionTimeoutMillis: 2000 });
   const operations = new LiveOperationStore(config.databaseUrl);
   const checkoutStore = new LiveCheckoutStore(config.databaseUrl);
+  const treasuryStore = new LiveTreasuryStore(config.databaseUrl);
   const escrowOrders = escrowDeployment ? new LiveEscrowOrderStore(config.databaseUrl) : null;
   let slaWatcher: LiveSlaWatcher | null = null;
   app.addHook('onClose', async () => {
     await slaWatcher?.stop();
-    await Promise.all([pool.end(), operations.close(), checkoutStore.close(), escrowOrders?.close()]);
+    await Promise.all([pool.end(), operations.close(), checkoutStore.close(), treasuryStore.close(), escrowOrders?.close()]);
   });
 
   function checkOrigin(req: FastifyRequest) {
@@ -74,6 +77,7 @@ export function registerLiveWalletRoutes(
     teurq: teurqIndex,
     cis8004: registryDeployment?.cis8004.index ?? 0n,
   });
+  registerLiveTreasuryRoutes(app, treasuryStore, chain, authenticatedAccount, tokenDeployment, escrowOrders);
   if (escrowDeployment && escrowOrders) {
     const token = tokenDeployment();
     const verifier = chain.escrowVerifier({ escrow: escrowDeployment, token });
