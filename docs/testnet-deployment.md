@@ -1,14 +1,70 @@
 # Concordium Testnet Deployment Guide
 
+## Public Treasury pilot
+
+The repository root `render.yaml` defines a single Node web service for the built console and the live Testnet API. In Render, create a Blueprint from the repository branch containing that file. The blueprint uses the deployed tEURQ contract at `13358,0` and requires a user wallet signature for top-ups.
+
+After Render provides a URL, check `/health/live`, `/health/ready`, and `/treasury`. Open Treasury with a funded Concordium Testnet wallet, approve a top-up, and compare its finalized receipt with the CCDScan link. Then add `clearance.cv` to the service's custom domains and apply the records Render provides at ola.cv. Verify HTTPS and repeat the wallet check from the custom domain.
+
+Run `node scripts/smoke-treasury-pilot.mjs https://<render-service-host>` from the pilot branch after deployment. The command checks the public page, verifies live Testnet readiness, and matches the recorded 1 tEURQ mint. Repeat it with `https://clearance.cv` after DNS and TLS are active.
+
+The pilot exposes Treasury chain capabilities. The remaining settlement and hosted agent deployment is tracked separately in the migration plan.
+
+For authenticated wallet operations, apply the migrations in order through `005_live_registry_submissions.sql`. Set `USE_POSTGRES=true`, `DATABASE_URL` for the live API role, and `CLEARANCE_WALLET_ORIGIN` to the exact origin. The API issues a 90-second challenge at `POST /api/v1/wallet/challenge` and exchanges a valid wallet signature at `POST /api/v1/wallet/session` for a 15-minute token. Treasury uses that session and saves a mint intent when the API is configured for it.
+
+## Register a Testnet agent key and badge
+
+The registry API requires the wallet settings above and both module pins. The current Concordium Testnet instances are:
+
+| Environment variables | Verified Testnet value |
+| --- | --- |
+| `CIS8_CONTRACT_INDEX` | `12801` |
+| `CIS8_MODULE_REFERENCE` | `3236c12fade1b559935906df2e0e43a372234eac5d40599d6e6cb12cdd6b9afd` |
+| `CIS8004_CONTRACT_INDEX` | `12802` |
+| `CIS8004_MODULE_REFERENCE` | `0e57473715d1c2a364fa626b8783688db32b7fac9d0e2fc97043da91e1a7d3eb` |
+
+For a local smoke run, start the live API at `http://127.0.0.1:18001` with `CLEARANCE_WALLET_ORIGIN` set to that origin. The CLI reads its funded Testnet operator credentials from a private env file and saves the new agent key and idempotency key in the supplied state file. Keep both files outside the release branch. The API receives only signed proof and transaction data. It saves the signed transaction and reserves the wallet nonce before broadcasting.
+
+```powershell
+$operatorFile = (Resolve-Path .env.testnet-operator).Path
+$stateDir = Join-Path $env:LOCALAPPDATA 'Clearance\registry-testnet'
+New-Item -ItemType Directory -Force -Path $stateDir | Out-Null
+pnpm --filter @clearance/sdk exec node "--env-file=$operatorFile" --import tsx scripts/register-testnet-agent.ts base base-demo (Join-Path $stateDir 'base-demo.json') --broadcast
+pnpm --filter @clearance/sdk exec node "--env-file=$operatorFile" --import tsx scripts/register-testnet-agent.ts solana solana-demo (Join-Path $stateDir 'solana-demo.json') --broadcast
+```
+
+Retry with the same alias and state file after an interruption. The API checks the recorded hash before attempting to send, and it only prepares the badge after checking `CIS-8.ownerOfKey` at the finalized registration block. After the badge transaction, it checks `CIS-8004.agentByExternalReference` and records the returned token ID. This registers the external identities on Concordium Testnet. Native Base and Solana transactions, agent card publication, and swarm delegation are separate steps.
+
 This guide covers compiling the four Clearance smart contracts, deploying and initializing them on Concordium Testnet (`grpc.testnet.concordium.com:20000`), configuring `.env` for live mode, and verifying API readiness.
+
+## Deploy settlement modules with the funded Testnet operator
+
+From the repository root, build the packaged Wasm and schemas. Use the same private state directory for the fee estimate, the broadcast and any resume. The CLI checks Testnet genesis, available test CCD and a 650 test CCD ceiling per module. It writes the signed deployment before submission and looks up that transaction on resume.
+
+```powershell
+./scripts/build-contracts.ps1
+$operatorFile = (Resolve-Path .env.testnet-operator).Path
+$stateDir = Join-Path $env:LOCALAPPDATA 'Clearance\settlement-testnet-deploy'
+pnpm --filter @clearance/sdk exec node "--env-file=$operatorFile" --import tsx scripts/deploy-testnet-modules.ts $stateDir --estimate
+pnpm --filter @clearance/sdk exec node "--env-file=$operatorFile" --import tsx scripts/deploy-testnet-modules.ts $stateDir --broadcast
+pnpm --filter @clearance/sdk exec node "--env-file=$operatorFile" --import tsx scripts/issue-testnet-operator-credential.ts $stateDir
+pnpm --filter @clearance/sdk exec node "--env-file=$operatorFile" --import tsx scripts/initialize-testnet-settlement.ts $stateDir --broadcast
+pnpm --filter @clearance/sdk exec node --import tsx scripts/verify-testnet-settlement.ts
+```
+
+Keep the state directory outside the repository. The operator credential uses a Clearance test issuer and a separate reputation verifier key. The initialization script checks the credential and active badge, saves the three signed initializations and the link transaction, and verifies the instance state after finality. The standalone verifier uses the public deployment manifest to match the finalized receipts and stored links without operator credentials.
+
+The verified instance indices are `13377,0` for swarm, `13378,0` for escrow, `13379,0` for reputation and `13358,0` for tEURQ. Use these when configuring the settlement backend against this manifest.
+
+To enable wallet-directed locks, configure live wallet sessions and PostgreSQL, then set `ESCROW_CONTRACT_INDEX=13378` and `ESCROW_MODULE_REFERENCE=6637f6d8b3b86bbe55b1bf55a37510b502d3e36326879efbfb848add810bd2ca`. The authenticated `POST /api/v1/wallet/escrow-locks` accepts typed order terms and a UUID v4 idempotency key. It returns an immutable prepared lock for the buyer's wallet to sign and submit. The receipt endpoint at `POST /api/v1/wallet/escrow-locks/:operationId/receipt` verifies the finalized hash against those terms before recording success. The x402 checkout integration still needs verified merchant and agent inputs.
 
 ## Prerequisites
 
 - **Rust toolchain** with the Wasm target:
   ```bash
-  rustup target add wasm32-unknown-unknown
+  rustup target add wasm32v1-none
   ```
-- **`cargo-concordium`** (required to package `.wasm.v1` modules and `.schema.bin` schemas).
+- **`cargo-concordium`** (required to package `.wasm.v1` modules and `.schema.bin` schemas). Windows x64 users can download `cargo-concordium-x86_64-pc-windows-msvc.exe` from the [official 5.0.0 release](https://github.com/Concordium/concordium-smart-contract-tools/releases/tag/releases%2Fcargo-concordium%2F5.0.0), verify its SHA-256 against the release asset, rename it `cargo-concordium.exe`, and put it on `PATH`. Check the installation with `cargo concordium --version`.
 - **`concordium-client`** (CLI for gRPC v2 `module deploy` and `contract init` against Testnet).
 - **Funded Concordium Testnet account** imported into `concordium-client` (referred to below as `<DEPLOYER_ACCOUNT>`) with sufficient CCD for module deployment, initialization energy, and funding the Protocol 10 sponsor account.
 - **Existing Testnet genesis hash**:
@@ -27,6 +83,19 @@ This guide covers compiling the four Clearance smart contracts, deploying and in
 
 ## 1. Compile the Four Contracts
 
+For a token-only deployment with cargo-concordium 5, run the build from `contracts/cis2-teurq`:
+
+```powershell
+New-Item -ItemType Directory -Force ../dist | Out-Null
+cargo concordium build --out ../dist/clearance_cis2_teurq.wasm.v1 --schema-out ../dist/clearance_cis2_teurq.schema.bin
+```
+
+Use the [Concordium deploy tool](https://sctools.mainnet.concordium.software/) in Chrome with the Testnet wallet. Upload the packaged module and approve deployment. Initialize `clearance_cis2_teurq` with zero CCD and schema-shaped parameters containing the public metadata URL and `"metadata_hash": {"None":[]}` if using an unhashed test metadata file. Record the deploy and init hashes and the assigned index. An initialization already mints the initial supply to the deployer. Record a separate `faucet_mint` update to verify the top-up path.
+
+Set `CIS2_TEURQ_CONTRACT_INDEX` and `CIS2_TEURQ_MODULE_REFERENCE` to the finalized instance and its module hash. Check `GET /api/v1/chain/teurq/<address>` before signing. In the existing Developer Workbench prepare an **Update** for that index, subindex zero, `clearance_cis2_teurq.faucet_mint`, zero CCD and parameter hex `40420f0000000000` for 1.000000 tEURQ. Submit and approve it in the Chrome Testnet wallet. Retrieve the full hash and check `GET /api/v1/chain/teurq/mint/<hash>?address=<address>&amountMinor=1000000`. Record its block, actual wallet fee, and balances at the block and its parent. Repeat the smoke run if other movements for that wallet occur in the same block and the balance delta differs from the mint.
+
+With the verified token index and module reference configured, Treasury shows **Testnet Top-Up (+1 tEURQ)**. Connect the Chrome Testnet wallet, verify the selected wallet and contract in the prompt, and approve the update. Treasury waits for a successful finalized mint receipt, links to the transaction and refreshes that wallet's on-chain tEURQ balance. If the transaction is still pending, click Top Up again in the same tab to resume checking the saved hash. The earlier sandbox faucet routes reject writes when the deployment is configured.
+
 ### Option A: Package `.wasm.v1` Modules with `cargo-concordium` (Required for Testnet Deploy)
 
 Run `cargo concordium build` for each crate to emit versioned modules and binary schemas under `contracts/dist/`:
@@ -34,32 +103,30 @@ Run `cargo concordium build` for each crate to emit versioned modules and binary
 ```bash
 mkdir -p contracts/dist
 
-cargo concordium build \
-  --manifest-path contracts/swarm-registry/Cargo.toml \
-  --out contracts/dist/clearance_swarm_registry.wasm.v1 \
-  --schema-out contracts/dist/clearance_swarm_registry.schema.bin
+(cd contracts/swarm-registry && cargo concordium build \
+  --out ../dist/clearance_swarm_registry.wasm.v1 \
+  --schema-out ../dist/clearance_swarm_registry.schema.bin)
 
-cargo concordium build \
-  --manifest-path contracts/cis2-teurq/Cargo.toml \
-  --out contracts/dist/clearance_cis2_teurq.wasm.v1 \
-  --schema-out contracts/dist/clearance_cis2_teurq.schema.bin
+(cd contracts/cis2-teurq && cargo concordium build \
+  --out ../dist/clearance_cis2_teurq.wasm.v1 \
+  --schema-out ../dist/clearance_cis2_teurq.schema.bin)
 
-cargo concordium build \
-  --manifest-path contracts/commit-reveal-escrow/Cargo.toml \
-  --out contracts/dist/clearance_escrow.wasm.v1 \
-  --schema-out contracts/dist/clearance_escrow.schema.bin
+(cd contracts/commit-reveal-escrow && cargo concordium build \
+  --out ../dist/clearance_escrow.wasm.v1 \
+  --schema-out ../dist/clearance_escrow.schema.bin)
 
-cargo concordium build \
-  --manifest-path contracts/sybil-reputation/Cargo.toml \
-  --out contracts/dist/clearance_reputation.wasm.v1 \
-  --schema-out contracts/dist/clearance_reputation.schema.bin
+(cd contracts/sybil-reputation && cargo concordium build \
+  --out ../dist/clearance_reputation.wasm.v1 \
+  --schema-out ../dist/clearance_reputation.schema.bin)
 ```
 
-On Windows PowerShell, `scripts/build-contracts.ps1` runs the commands above automatically when `cargo-concordium` is on `PATH` (and falls back to `wasm32-unknown-unknown --release`, configuring `stable-x86_64-pc-windows-gnu` if installed):
+On Windows PowerShell, `scripts/build-contracts.ps1` runs the commands above when `cargo-concordium` is on `PATH`. It stops if the packager is missing:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/build-contracts.ps1
 ```
+
+After packaging, run `cargo test -p clearance-escrow --test cross_contract` with the host Rust toolchain set up for native tests. The integration harness loads the packaged token, swarm, and escrow modules from `contracts/dist/`.
 
 ### Option B: Raw `wasm32-unknown-unknown` Release Build
 

@@ -1,0 +1,235 @@
+{
+  "network": "concordium-testnet",
+  "genesisHash": "4221332d34e1694168c2a0c0b3fd0f273809612cb13d000d5c2e00e85f50f796",
+  "contracts": {
+    "cis8": {
+      "name": "init_CIS-8",
+      "moduleReference": "3236c12fade1b559935906df2e0e43a372234eac5d40599d6e6cb12cdd6b9afd",
+      "schemaSha256": "f6e31fe006ba1c818e7d3b5a6372bf6ea03db3ad72422324ab34b6ce0b70ebbf",
+      "index": 12801,
+      "subindex": 0
+    },
+    "cis8004": {
+      "name": "init_CIS-8004",
+      "moduleReference": "0e57473715d1c2a364fa626b8783688db32b7fac9d0e2fc97043da91e1a7d3eb",
+      "schemaSha256": "652dfa6ce2ad6541cc2fd868c24c55f9c5ac009c3970dff39375ffe30dd0aed8",
+      "index": 12802,
+      "subindex": 0
+    },
+    "cis2Teurq": {
+      "name": "init_clearance_cis2_teurq",
+      "moduleReference": "1237b06c22fbf1dd7f20531cb7791f1f995ad8be7165d67f2df151d1e50b9bde",
+      "schemaSha256": "a5d7ec97fdb28b29ea0c77884807a97c0828d42e357ef00d1bf31c7db7289f75",
+      "deployer": "3BA2fsHsRn1Yn7y4eL44Dw97XuZWEZKBohDfRUxabf8nLRQzbY",
+      "deployTxHash": "c8f86d2a2d26d7b844253ab052ea48f819c35d4a74576ae6ffe438429757dece",
+      "deployFinalizedBlockHash": "043905acb40c50f21c0176450063f7d5444e30358f18d143545f3a8b73e20291",
+      "index": 13358,
+      "subindex": 0,
+      "initTxHash": "8d8e2dd83f2f26c8c0f3191f98a548a8b47f41723b094c147cfac0decb6c92ff",
+      "initFinalizedBlockHash": "60c0d0cefa594d2c34542e0e8e0e299ff33dce3abe56559da35e5626fde5bb46",
+      "deployerOpeningBalanceMinor": "10000000000",
+      "verifiedFaucetMint": {
+        "txHash": "643fdf25a1f027f48bb6996fd985eb58c8a709236019f91e29b2442ede51903a",
+        "finalizedBlockHash": "00f06653c692c3ff9b9ad31afa46be311cf1a84b68bb2777edf9ea99dc9f5164",
+        "amountMinor": "1000000",
+        "balanceBeforeMinor": "10000000000",
+        "balanceAfterMinor": "10001000000",
+        "senderFeeMicroCcd": "11063577"
+      },
+      "verifiedTreasuryTopUp": {
+        "txHash": "6a6097e064334c3b1d04c251f02488e934a4d668842eb9bdec573fd17eec508f",
+        "finalizedBlockHash": "468ed7d338f768c7de709c667aed4f2153fcdf038027bec418afed9327df59c1",
+        "amountMinor": "1000000",
+        "balanceBeforeMinor": "10001000000",
+        "balanceAfterMinor": "10002000000",
+        "senderFeeMicroCcd": "11063577"
+      }
+    }
+  },
+  "settlementModules": {
+    "swarmRegistry": {
+      "name": "init_clearance_swarm_registry",
+      "moduleReference": "c0a25cbb02838048161f3515490af017f903942926ac759f870f70310028e3ea",
+      "schemaSha256": "7109450c6c343e520c2191f5e9bdbbecc1b94281577718c41355f57014f05483",
+      "deployer": "35nnquBEbCYFkadqA1PkY4XHgsReWB89CMa7dnPcXcdqWYyZi8",
+      "deployTxHash": "93414696c5c4011d24d715cb743f9314ee5c84adfa3ac531450dfd837e6f097f",
+      "deployFinalizedBlockHash": "a5796271d9b81aaaf753fe986b4754b8448fe19ceafcbb63dd39dd16a357e933",
+      "senderFeeMicroCcd": "513349201"
+    },
+    "escrow": {
+      "name": "init_clearance_escrow",
+      "moduleReference": "6637f6d8b3b86bbe55b1bf55a37510b502d3e36326879efbfb848add810bd2ca",
+      "schemaSha256": "2659bc42f04026786854a579e785ed286d5251d2e3dd85aaab55a0ba2d2e4ea6",
+      "deployer": "35nnquBEbCYFkadqA1PkY4XHgsReWB89CMa7dnPcXcdqWYyZi8",
+      "deployTxHash": "fc9793a97c1b20cf915e851d8ba61008d21cde2cf381f9a9cf4c142d13da8066",
+      "deployFinalizedBlockHash": "4b2bc81d58a30571fa6689fb4d27db53db205aba0ac28af4be2dc8615b317b3f",
+      "senderFeeMicroCcd": "550158732"
+    },
+    "reputation": {
+      "name": "init_clearance_reputation",
+      "moduleReference": "1027ff15eaffd7caff1f680a9e4430e96faa0d5d45b6842b23761051802a8799",
+      "schemaSha256": "ae28533f775ae3c6cf8ab6467819485ec941f91c275bb2e576bf2a9f6ba913f4",
+      "deployer": "35nnquBEbCYFkadqA1PkY4XHgsReWB89CMa7dnPcXcdqWYyZi8",
+      "deployTxHash": "19d0ad82718dbaad895b0fe5fbb5610a7fbd6b8e0765bdbee07311bcbca0cb00",
+      "deployFinalizedBlockHash": "a9ec2c86182a1f0ab601c882c769e963f42f2fb37a610e844fef96d0d226672a",
+      "senderFeeMicroCcd": "412416576"
+    }
+  },
+  "settlementInstances": {
+    "swarmRegistry": {
+      "index": 13377,
+      "subindex": 0,
+      "initTxHash": "5f3c567d553c995b9c04d0f5d8bd8bf112b07e608f8e6a35d0615a1486594184",
+      "initFinalizedBlockHash": "c6796a6d75986f6d20bbf8ea199e3ece60750d5a26c7ac24758057d9f73dc637",
+      "feeMicroCcd": "11378964"
+    },
+    "escrow": {
+      "index": 13378,
+      "subindex": 0,
+      "initTxHash": "11a280c90285f74167359f97fa3f52d9bdc1e4cd3c239a95d8f4a50b5f3b632f",
+      "initFinalizedBlockHash": "9a63c9babb04d4cbe79ec163aee05fe99bbe6c0470eadbf22946e32f13a7eca7",
+      "feeMicroCcd": "10285612"
+    },
+    "reputation": {
+      "index": 13379,
+      "subindex": 0,
+      "initTxHash": "e82ac6b33043a5472cdf47774c258b4b831ef01c44644f538fdd71e671b894b5",
+      "initFinalizedBlockHash": "f314f93534f5b838e62db074e0b14627ff4ede8656518f630fac8562bc9158eb",
+      "feeMicroCcd": "10751299"
+    }
+  },
+  "settlementLinkVerification": {
+    "operatorBadgeId": "12802:0:8908000000000000",
+    "escrowLinkTxHash": "0ee1c00566a022a2039f2e56fa8490fc3d4814f28f70f498621e369eaa6c96b6",
+    "escrowLinkFinalizedBlockHash": "45c8a47a2c59aa8f601056d80d1d17f821c50958e89ec1fa287cc071037cda3a",
+    "escrowLinkFeeMicroCcd": "8392493",
+    "verifiedAtBlock": "f6c4348790cc5f4170513187265cb029b088488b3f5e1ab13a94f9a26d5b103b"
+  },
+  "verifiedSettlementSmoke": {
+    "buyer": "35nnquBEbCYFkadqA1PkY4XHgsReWB89CMa7dnPcXcdqWYyZi8",
+    "seller": "3TfrrjCcHGciAwyQrMt3SnARHR1wBhzf9Fn4etYTekXhpNkd93",
+    "sellerAccountCreationTxHash": "1533532ac6c401c56b19e2e7a0ae7e09ac86e04c79199c5f11c29d6cbc9cc2c8",
+    "sellerFundingTxHash": "d5b36ffd169b5845a0d1b5cee8df5422df648b94c684b56c86870c3d1c72bb38",
+    "sellerBadgeId": "12802:0:8b08000000000000",
+    "sellerBadgeTxHash": "e8f99d202e4212b354e8a6580b8077a042e1b635d33435b8be1ef9d13ce273f3",
+    "baseDelegationTxHash": "810a7903badecd5c446720d8dd89f509b0f0c0e3058f2a176e8a9ddbdda7c99c",
+    "solanaDelegationTxHash": "aa41c2e5975313db175b96dfec2dd2398686215af01d0ed48d0fcc1a64356daa",
+    "tokenOperatorTxHash": "6fafe7d801024c4ec3a8d9d8d4c292a1b3043a93aa598035455fd09de40665ce",
+    "orders": [
+      {
+        "scenario": "base-under-cap",
+        "orderId": "13734030122314618824",
+        "amountMinor": "90000",
+        "lockTxHash": "acdb2521e6d959949505fdbc27d8977f307703752f989c0a724ac2e2085591c3",
+        "commitTxHash": "3d1266d197196928f5050e5cdb7adb16d50b3252aba7207cf5a7eab0c833675a",
+        "terminalTxHash": "43e1b9a8ab1c942cf67ecf195fd09ec018b08323970958afb69069412601a75e",
+        "terminalBlockHash": "151916117e02dc1b26a87bb64c25d4ac0b55592c6dfe62a0c82c3f583a30f559",
+        "outcome": "released",
+        "openingBalancesMinor": { "buyer": "1000000", "escrow": "0", "seller": "0" },
+        "lockedBalancesMinor": { "buyer": "910000", "escrow": "90000", "seller": "0" },
+        "terminalBalancesMinor": { "buyer": "910000", "escrow": "0", "seller": "90000" }
+      },
+      {
+        "scenario": "solana-over-cap",
+        "orderId": "2177501201386113344",
+        "amountMinor": "150000",
+        "approvalTxHash": "5195c2b84cb3dd132f1bc1394a5503ea977102836caafcd4d85b3f3552fdbb79",
+        "lockTxHash": "6da909f7263ad17725eab7128622d0fc47ad1597efb2663e1b04163e3679f178",
+        "commitTxHash": "acde90db81f139f21e64c6d07ddc56fc26b160fd79077d3c47bddcdef3843d62",
+        "terminalTxHash": "71ce7b97708823992ebf6f9dd717318289a6b281d7d01d32eb16b55ac48d9869",
+        "terminalBlockHash": "45f4162b0411d80efd31dcf7d69513c7c5ed55717542196e3d100cd8d7c63adf",
+        "outcome": "released",
+        "openingBalancesMinor": { "buyer": "910000", "escrow": "0", "seller": "90000" },
+        "lockedBalancesMinor": { "buyer": "760000", "escrow": "150000", "seller": "90000" },
+        "terminalBalancesMinor": { "buyer": "760000", "escrow": "0", "seller": "240000" }
+      },
+      {
+        "scenario": "base-timeout",
+        "orderId": "12718034533130360150",
+        "amountMinor": "75000",
+        "lockTxHash": "376df77cdf2d35e9c4da740199fdf220547f7648e718e17683ee6d60577a8bb4",
+        "terminalTxHash": "cb7219212d4932f4f98d71c24e568aac9ffb03a1ee2fa42ae90bc0968ac52bd5",
+        "terminalBlockHash": "eba4b79ff74134af4a7ce5c985c9ab7fdc22d87ed87283364d9ab0fffe8c02cb",
+        "outcome": "refunded",
+        "openingBalancesMinor": { "buyer": "760000", "escrow": "0", "seller": "240000" },
+        "lockedBalancesMinor": { "buyer": "685000", "escrow": "75000", "seller": "240000" },
+        "terminalBalancesMinor": { "buyer": "760000", "escrow": "0", "seller": "240000" }
+      }
+    ]
+  },
+  "nativeAgentReceipts": {
+    "base": {
+      "chainId": 84532,
+      "agent": "0x09D91132aEE865C2b06073a2be85A037F90280C7",
+      "badge": "12802:0:8908000000000000",
+      "orderId": "13734030122314618824",
+      "sponsor": "0x8F01Cf8b8f644fD2281d0544B976C2aC7EC5Fceb",
+      "funding": {
+        "txHash": "0xa0fef2b8b809067d692c79b95be039038113b99df7165ddd8f8f8257872f4291",
+        "blockHash": "0x4963864cb9bdfc1d27a934c815f1270e058cf9603543e6f62c25629225b05e82",
+        "blockNumber": "69829071"
+      },
+      "proof": {
+        "txHash": "0x550b52c1b28430116b405a129b31cf33a18da888ada2c1b92ee097f7112abd84",
+        "blockHash": "0xc236e22f071b6c03ebbe37f7c4c71e18ee73d18e80267f71bd9b047249dc620e",
+        "blockNumber": "69829155"
+      }
+    },
+    "solana": {
+      "network": "solana:devnet",
+      "genesis": "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG",
+      "agent": "2EzWT3GxegsTZg1FUmkcwM3gZRtpWwXSu1hyhdSqykzH",
+      "feePayer": "C1bsB2FdPAcWT3WgzYrxDVwti44iBAQR1WGWdfBfP4jJ",
+      "badge": "12802:0:8a08000000000000",
+      "orderId": "2177501201386113344",
+      "signature": "5CR35D7VmaHNwe5bogqBETzfCaSKkMrUyczsEkYQniLi6JF1Ub3isafekA2G9KfLeE19pZquBRgpxzY4FrU3j2vP",
+      "slot": 531467548,
+      "feeLamports": 10000
+    }
+  },
+  "operatorTestCredential": {
+    "issuerType": "clearance-test-issuer",
+    "issuer": "did:key:z6Mkou6PbtSGETaocq3GG4A4R5BNKCQbEx1AkQXiUktw3Ubr",
+    "principalAccount": "35nnquBEbCYFkadqA1PkY4XHgsReWB89CMa7dnPcXcdqWYyZi8",
+    "credentialDigest": "d536ea9b7e03d709c60f69e50ab12b03842e1138a82e53eeed2222de9f9337d6",
+    "expiresAt": "2027-12-10T05:09:13.900Z",
+    "nullifierVerifierPublicKeyHex": "4c9b1d59a8d8ea6c4c8c21e39861bb90a648217c9473ec322922f8e84852679e",
+    "verifiedAccountAtBlock": "0bb8284f587a7081e9c73d8b5a576e2d02e13e569ba979beab2840533e2059ad"
+  },
+  "verifiedAgentRegistrations": [
+    {
+      "alias": "base-settlement-demo",
+      "namespace": "eip155:84532",
+      "publicKeyHex": "03d69b5ba3f50a98f3757adf26a127ebeda2066c5d7913de3f5e1c712e9c4bf573",
+      "owner": "35nnquBEbCYFkadqA1PkY4XHgsReWB89CMa7dnPcXcdqWYyZi8",
+      "cis8": {
+        "txHash": "b58676d2148ea58bf90a0bd47d660634f4d52ae55da5230c21890dcda38a7484",
+        "finalizedBlockHash": "3b4e7af146ca9977802fa8f10f9561db5fff5c8d83eccfd8e05d9cb257a06595",
+        "senderFeeMicroCcd": "22322990"
+      },
+      "cis8004": {
+        "tokenIdHex": "8908000000000000",
+        "txHash": "e917dbfa82f06880a937a825f5f9f67a4e411d35af87d88531eddad79fad2f4b",
+        "finalizedBlockHash": "835ef4cd4c7053c2a3d0e26d5971a82e1e55e087788f186e7411445df2a0b452",
+        "senderFeeMicroCcd": "36362097"
+      }
+    },
+    {
+      "alias": "solana-settlement-demo",
+      "namespace": "solana:devnet",
+      "publicKeyHex": "127142fbbf8fb16d9671f832965a5ee882697f70750210d4160fa3d33cd86766",
+      "owner": "35nnquBEbCYFkadqA1PkY4XHgsReWB89CMa7dnPcXcdqWYyZi8",
+      "cis8": {
+        "txHash": "a088ca528ed442da2bf18d536c40e962cf160e869c2606abebeaf0f83be872ca",
+        "finalizedBlockHash": "56349346f49080e0d6733ae8edddae9337c2d777ae87a6a3f62a338f88a4ef3c",
+        "senderFeeMicroCcd": "21736341"
+      },
+      "cis8004": {
+        "tokenIdHex": "8a08000000000000",
+        "txHash": "d864e2588ab5880651206e4a1fa0b58ce42b5cf05a5e91ae0a7c710357d87549",
+        "finalizedBlockHash": "ff5649198aaea8e83a99af8aaf3130d29e19b63fa0e35eb8a434afc890790a7d",
+        "senderFeeMicroCcd": "35674302"
+      }
+    }
+  ]
+}

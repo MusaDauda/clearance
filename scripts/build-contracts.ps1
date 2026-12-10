@@ -8,6 +8,10 @@ if (Test-Path (Join-Path $gnuBin "self-contained")) {
 }
 
 $hasCargoConcordium = $null -ne (Get-Command cargo-concordium -ErrorAction SilentlyContinue)
+if (-not $hasCargoConcordium) {
+  throw "cargo-concordium is required to produce deployable .wasm.v1 modules and embedded schemas. Install the Concordium smart-contract tooling before building; plain cargo build only creates intermediate raw Wasm and must not be treated as a deployable artifact."
+}
+
 $crates = @(
   @{ Path = "contracts/swarm-registry"; Name = "clearance_swarm_registry" },
   @{ Path = "contracts/cis2-teurq"; Name = "clearance_cis2_teurq" },
@@ -17,17 +21,15 @@ $crates = @(
 
 New-Item -ItemType Directory -Force -Path "contracts/dist" | Out-Null
 
-if ($hasCargoConcordium) {
-  foreach ($c in $crates) {
-    Write-Host "Building $($c.Name) with cargo-concordium..."
-    cargo concordium build `
-      --manifest-path "$($c.Path)/Cargo.toml" `
-      --out "contracts/dist/$($c.Name).wasm.v1" `
-      --schema-out "contracts/dist/$($c.Name).schema.bin"
+foreach ($c in $crates) {
+  Write-Host "Building $($c.Name) with cargo-concordium..."
+  Push-Location -LiteralPath $c.Path
+  try {
+    cargo @toolchainArgs concordium build `
+      --out "../dist/$($c.Name).wasm.v1" `
+      --schema-out "../dist/$($c.Name).schema.bin"
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  } finally {
+    Pop-Location
   }
-} else {
-  Write-Host "Building wasm32-unknown-unknown release modules..."
-  cargo @toolchainArgs build --workspace --target wasm32-unknown-unknown --release
-  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }

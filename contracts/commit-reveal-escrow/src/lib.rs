@@ -58,12 +58,15 @@ pub struct EscrowReceipt {
     pub outcome: EscrowOutcome,
 }
 
-/// Wire-compatible with `clearance_swarm_registry::VerifyClearanceParams`.
+/// Wire-compatible with `clearance_swarm_registry::ConsumeClearanceParams`.
 #[derive(Serialize, SchemaType, Clone, Debug, PartialEq, Eq)]
-pub struct SwarmVerifyClearanceRequest {
+pub struct SwarmConsumeClearanceRequest {
     pub principal: AccountAddress,
     pub sub_agent_key: Vec<u8>,
     pub order_id: u64,
+    pub seller_account: AccountAddress,
+    pub seller_badge_hash: [u8; 32],
+    pub domain_hash: [u8; 32],
     pub amount_minor: u64,
     pub category_bit: u32,
     pub tx_expiry_timestamp: Timestamp,
@@ -155,6 +158,7 @@ pub enum EscrowError {
     PreimageHashMismatch,
     ReceiptNotFound,
     TimestampOverflow,
+    DeliveryCommitmentMissing,
 }
 
 fn contains_subslice(haystack: &[u8], needle: &[u8]) -> bool {
@@ -237,6 +241,7 @@ fn pull_teurq_in(
     name = "lock_escrow",
     parameter = "LockEscrowParams",
     error = "EscrowError",
+    crypto_primitives,
     payable,
     mutable
 )]
@@ -244,6 +249,7 @@ pub fn lock_escrow(
     ctx: &ReceiveContext,
     host: &mut Host<EscrowState>,
     amount: Amount,
+    crypto_primitives: &CryptoPrimitives,
 ) -> Result<(), EscrowError> {
     let buyer_principal = match ctx.sender() {
         Address::Account(acc) => acc,
@@ -274,23 +280,26 @@ pub fn lock_escrow(
 
     // Check live swarm delegation and kill-switch state before moving funds.
     let swarm_addr = host.state().swarm_registry_address;
-    let check_req = SwarmVerifyClearanceRequest {
+    let check_req = SwarmConsumeClearanceRequest {
         principal: buyer_principal,
         sub_agent_key: params.sub_agent_key.clone(),
         order_id: params.order_id,
+        seller_account: params.seller_account,
+        seller_badge_hash: crypto_primitives.hash_sha2_256(params.seller_badge_id.as_bytes()).0,
+        domain_hash: params.domain_hash,
         amount_minor: params.amount_minor,
         category_bit: params.category_bit,
         tx_expiry_timestamp: params.tx_expiry_timestamp,
     };
-    let mut resp = host
-        .invoke_contract_read_only(
+    let (_, response) = host
+        .invoke_contract(
             &swarm_addr,
             &check_req,
-            EntrypointName::new_unchecked("verify_execution_clearance"),
+            EntrypointName::new_unchecked("consume_execution_clearance"),
             Amount::zero(),
         )
-        .map_err(|_| EscrowError::SubAgentRevokedOrUnauthorized)?
-        .ok_or(EscrowError::SubAgentRevokedOrUnauthorized)?;
+        .map_err(|_| EscrowError::SubAgentRevokedOrUnauthorized)?;
+    let mut resp = response.ok_or(EscrowError::SubAgentRevokedOrUnauthorized)?;
     let clearance: SwarmClearanceResponse = resp
         .get()
         .map_err(|_| EscrowError::SubAgentRevokedOrUnauthorized)?;
@@ -433,9 +442,8 @@ pub fn reveal_delivery(
         .hash_sha2_256(&params.payload_preimage_bytes)
         .0;
 
-    if let Some(expected) = committed_hash {
-        ensure!(computed_sha256 == expected, EscrowError::PreimageHashMismatch);
-    }
+    let commitment = committed_hash.ok_or(EscrowError::DeliveryCommitmentMissing)?;
+    ensure!(computed_sha256 == commitment, EscrowError::PreimageHashMismatch);
     if let Some(expected) = params.committed_payload_sha256 {
         ensure!(computed_sha256 == expected, EscrowError::PreimageHashMismatch);
     }
@@ -595,16 +603,19 @@ mod tests {
         let decoded: EscrowReceipt = from_bytes(&encoded).expect("decode receipt");
         assert_eq!(decoded, receipt);
 
-        let req = SwarmVerifyClearanceRequest {
+        let req = SwarmConsumeClearanceRequest {
             principal: BUYER,
             sub_agent_key: vec![0x42; 32],
             order_id: 42,
+            seller_account: SELLER,
+            seller_badge_hash: [3; 32],
+            domain_hash: [4; 32],
             amount_minor: 25_000_000,
             category_bit: 1,
             tx_expiry_timestamp: Timestamp::from_timestamp_millis(1_035_000),
         };
         let encoded_req = to_bytes(&req);
-        let decoded_req: SwarmVerifyClearanceRequest =
+        let decoded_req: SwarmConsumeClearanceRequest =
             from_bytes(&encoded_req).expect("decode clearance request");
         assert_eq!(decoded_req, req);
     }

@@ -10,5 +10,11 @@ description = "Commit-reveal SLA escrow for CIS-2 tEURQ and native CCD with live
 concordium-std = { workspace = true }
 concordium-cis2 = { workspace = true }
 
+[dev-dependencies]
+clearance-cis2-teurq = { path = "../cis2-teurq" }
+clearance-swarm-registry = { path = "../swarm-registry" }
+concordium-smart-contract-testing = "5.0.0"
+sha2 = "0.10"
+
 [lib]
 crate-type = ["cdylib", "rlib"]

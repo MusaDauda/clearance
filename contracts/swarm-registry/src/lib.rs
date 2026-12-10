@@ -139,6 +139,7 @@ pub enum SwarmEvent {
 #[concordium(state_parameter = "S")]
 pub struct SwarmRegistryState<S = StateApi> {
     pub principal_owner: AccountAddress,
+    pub escrow: Option<ContractAddress>,
     pub cis8004_badge_id: String,
     pub lei_credential_hash: [u8; 32],
     pub swarm_epoch: u64,
@@ -175,6 +176,8 @@ pub enum SwarmError {
     HighValueApprovalTargetMismatch,
     DailyCapExceeded,
     ArithmeticOverflow,
+    EscrowAlreadyLinked,
+    UnauthorizedEscrow,
 }
 
 impl From<LogError> for SwarmError {
@@ -209,6 +212,7 @@ pub fn init(
     ensure!(!params.cis8004_badge_id.is_empty(), SwarmError::ParseParams);
 
     Ok(SwarmRegistryState {
+        escrow: None,
         principal_owner: ctx.init_origin(),
         cis8004_badge_id: params.cis8004_badge_id,
         lei_credential_hash: params.lei_credential_hash,
@@ -494,16 +498,20 @@ fn evaluate_clearance(
         );
     }
 
+    let new_spent = spent
+        .checked_add(amount_minor)
+        .ok_or(SwarmError::ArithmeticOverflow)?;
+    ensure!(new_spent <= policy.daily_cap_minor, SwarmError::DailyCapExceeded);
     Ok((
         ClearanceVerificationResult {
             cleared: true,
             used_high_value_approval: true,
-            remaining_daily_cap_minor: policy.daily_cap_minor.saturating_sub(spent),
+            remaining_daily_cap_minor: policy.daily_cap_minor - new_spent,
             swarm_epoch: state.swarm_epoch,
             cis8004_badge_id: state.cis8004_badge_id.clone(),
             lei_credential_hash: state.lei_credential_hash,
         },
-        spent,
+        new_spent,
         window_start,
     ))
 }
@@ -534,6 +542,26 @@ pub fn verify_execution_clearance(
     Ok(result)
 }
 
+fn ensure_linked_escrow(sender: Address, escrow: Option<ContractAddress>) -> Result<(), SwarmError> {
+    ensure!(escrow.map(Address::Contract) == Some(sender), SwarmError::UnauthorizedEscrow);
+    Ok(())
+}
+
+#[receive(
+    contract = "clearance_swarm_registry",
+    name = "link_escrow",
+    parameter = "ContractAddress",
+    error = "SwarmError",
+    mutable
+)]
+pub fn link_escrow(ctx: &ReceiveContext, host: &mut Host<SwarmRegistryState>) -> Result<(), SwarmError> {
+    ensure_owner(ctx.sender(), host.state().principal_owner)?;
+    ensure!(host.state().escrow.is_none(), SwarmError::EscrowAlreadyLinked);
+    let address = ctx.parameter_cursor().get()?;
+    host.state_mut().escrow = Some(address);
+    Ok(())
+}
+
 #[receive(
     contract = "clearance_swarm_registry",
     name = "consume_execution_clearance",
@@ -546,6 +574,7 @@ pub fn consume_execution_clearance(
     ctx: &ReceiveContext,
     host: &mut Host<SwarmRegistryState>,
 ) -> Result<ClearanceVerificationResult, SwarmError> {
+    ensure_linked_escrow(ctx.sender(), host.state().escrow)?;
     let params: ConsumeClearanceParams = ctx.parameter_cursor().get()?;
     let (result, new_spent, new_window_start) = evaluate_clearance(
         host.state(),
@@ -568,7 +597,8 @@ pub fn consume_execution_clearance(
         {
             approval.consumed = true;
         }
-    } else if let Some(mut policy) = host.state_mut().sub_agents.get_mut(&params.sub_agent_key) {
+    }
+    if let Some(mut policy) = host.state_mut().sub_agents.get_mut(&params.sub_agent_key) {
         policy.current_day_spent_minor = new_spent;
         policy.day_window_start = new_window_start;
     }
@@ -600,6 +630,24 @@ mod tests {
 
     const PRINCIPAL: AccountAddress = AccountAddress([1u8; 32]);
     const ATTACKER: AccountAddress = AccountAddress([9u8; 32]);
+
+    #[test]
+    fn only_the_linked_escrow_can_consume_clearance() {
+        let escrow = ContractAddress::new(123, 0);
+        assert!(ensure_linked_escrow(Address::Contract(escrow), Some(escrow)).is_ok());
+        assert_eq!(
+            ensure_linked_escrow(Address::Contract(escrow), None),
+            Err(SwarmError::UnauthorizedEscrow)
+        );
+        assert_eq!(
+            ensure_linked_escrow(Address::Contract(ContractAddress::new(123, 1)), Some(escrow)),
+            Err(SwarmError::UnauthorizedEscrow)
+        );
+        assert_eq!(
+            ensure_linked_escrow(Address::Account(PRINCIPAL), Some(escrow)),
+            Err(SwarmError::UnauthorizedEscrow)
+        );
+    }
 
     #[test]
     fn validates_external_key_lengths_and_ownership() {
