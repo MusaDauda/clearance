@@ -2,9 +2,11 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Pool } from 'pg';
 import { ClearanceError, type ConcordiumLiveBridge, type TestnetRegistryDeployment, type TestnetTeurqDeployment } from '@clearance/sdk';
+import { LiveEscrowOrderStore } from '../db/live-escrow-orders.js';
 import { LiveOperationStore } from '../db/live-operations.js';
 import { registerLiveRegistryRoutes } from './live-registry.js';
 import { registerLiveEscrowRoutes } from './live-escrow.js';
+import { LiveSlaWatcher, type LiveSlaWatcherOptions } from '../workers/live-sla-watcher.js';
 
 const accountPattern = /^[1-9A-HJ-NP-Za-km-z]{45,55}$/;
 const uuidPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
@@ -27,10 +29,16 @@ export function registerLiveWalletRoutes(
   tokenDeployment: () => TestnetTeurqDeployment,
   registryDeployment?: TestnetRegistryDeployment,
   escrowDeployment?: { index: bigint; moduleReference: string },
+  slaRefundRelayer?: Pick<LiveSlaWatcherOptions, 'submitRefund'>,
 ) {
   const pool = new Pool({ connectionString: config.databaseUrl, max: 5, connectionTimeoutMillis: 2000 });
   const operations = new LiveOperationStore(config.databaseUrl);
-  app.addHook('onClose', async () => { await Promise.all([pool.end(), operations.close()]); });
+  const escrowOrders = escrowDeployment ? new LiveEscrowOrderStore(config.databaseUrl) : null;
+  let slaWatcher: LiveSlaWatcher | null = null;
+  app.addHook('onClose', async () => {
+    await slaWatcher?.stop();
+    await Promise.all([pool.end(), operations.close(), escrowOrders?.close()]);
+  });
 
   function checkOrigin(req: FastifyRequest) {
     if (req.headers.origin !== config.walletOrigin) {
@@ -52,9 +60,14 @@ export function registerLiveWalletRoutes(
   if (registryDeployment) {
     registerLiveRegistryRoutes(app, operations, chain.agentRegistry(registryDeployment), authenticatedAccount);
   }
-  if (escrowDeployment) {
+  if (escrowDeployment && escrowOrders) {
     const token = tokenDeployment();
-    registerLiveEscrowRoutes(app, operations, chain.escrowVerifier({ escrow: escrowDeployment, token }), authenticatedAccount, escrowDeployment);
+    const verifier = chain.escrowVerifier({ escrow: escrowDeployment, token });
+    registerLiveEscrowRoutes(app, operations, verifier, authenticatedAccount, escrowDeployment, escrowOrders);
+    if (slaRefundRelayer?.submitRefund) {
+      slaWatcher = new LiveSlaWatcher(escrowOrders, verifier, { submitRefund: slaRefundRelayer.submitRefund });
+      slaWatcher.start();
+    }
   }
 
   const mintAction = 'teurq-faucet-mint';

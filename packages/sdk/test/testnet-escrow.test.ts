@@ -4,10 +4,13 @@ import { fileURLToPath } from 'node:url';
 import {
   AccountAddress,
   BlockHash,
+  CIS2Contract,
   CcdAmount,
   ContractAddress,
   ContractName,
   Energy,
+  InitName,
+  ModuleReference,
   Parameter,
   ReceiveName,
   ReturnValue,
@@ -16,11 +19,12 @@ import {
   TransactionSummaryType,
 } from '@concordium/web-sdk';
 import type { ConcordiumGRPCNodeClient } from '@concordium/web-sdk/nodejs';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TestnetEscrowVerifier, type TestnetEscrowLock } from '../src/chain/testnet-escrow.js';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const escrowSchema = readFileSync(path.join(repoRoot, 'contracts/dist/clearance_escrow.schema.bin'));
+const teurqSchema = readFileSync(path.join(repoRoot, 'contracts/dist/clearance_cis2_teurq.schema.bin'));
 const testnetGenesis = '4221332d34e1694168c2a0c0b3fd0f273809612cb13d000d5c2e00e85f50f796';
 const buyer = '35nnquBEbCYFkadqA1PkY4XHgsReWB89CMa7dnPcXcdqWYyZi8';
 const seller = '3TfrrjCcHGciAwyQrMt3SnARHR1wBhzf9Fn4etYTekXhpNkd93';
@@ -61,11 +65,20 @@ function makeClient(overrides: Record<string, unknown> = {}): ConcordiumGRPCNode
     }),
     getInstanceInfo: vi.fn().mockImplementation(async (addr: ContractAddress.Type) => {
       if (addr.index === 13378n) {
-        return { name: { toString: () => 'init_clearance_escrow' }, sourceModule: { toString: () => escrowModuleRef } };
+        return {
+          name: InitName.fromString('init_clearance_escrow'),
+          sourceModule: ModuleReference.fromHexString(escrowModuleRef),
+        };
       }
-      return { name: { toString: () => 'init_clearance_cis2_teurq' }, sourceModule: { toString: () => tokenModuleRef } };
+      return {
+        name: InitName.fromString('init_clearance_cis2_teurq'),
+        sourceModule: ModuleReference.fromHexString(tokenModuleRef),
+      };
     }),
-    getEmbeddedSchema: vi.fn().mockResolvedValue({ type: 'versioned', buffer: escrowSchema }),
+    getEmbeddedSchema: vi.fn().mockImplementation(async (ref: ModuleReference.Type) => ({
+      type: 'versioned',
+      buffer: ref.toString() === tokenModuleRef ? teurqSchema : escrowSchema,
+    })),
     getBlockInfo: vi.fn().mockResolvedValue({ blockSlotTime: now, blockParent: parent }),
     invokeContract: vi.fn().mockResolvedValue({ tag: 'success', usedEnergy: Energy.create(4200n) }),
     ...overrides,
@@ -73,6 +86,7 @@ function makeClient(overrides: Record<string, unknown> = {}): ConcordiumGRPCNode
 }
 
 describe('TestnetEscrowVerifier', () => {
+  afterEach(() => vi.restoreAllMocks());
   it('validates lock intent fields and 35-second expiry window', async () => {
     const verifier = new TestnetEscrowVerifier(makeClient(), deployment);
 
@@ -169,5 +183,85 @@ describe('TestnetEscrowVerifier', () => {
 
     expect(ContractName.fromString('clearance_escrow').toString()).toBe('clearance_escrow');
     expect(ReturnValue.empty()).toBeDefined();
+  });
+
+  it('prepares commit, reveal, and refund calls and verifies finalized commit movement', async () => {
+    const client = makeClient();
+    const verifier = new TestnetEscrowVerifier(client, deployment);
+    const expiresAt = new Date(Date.now() + 20_000).toISOString();
+
+    const commit = await verifier.prepareCommit({
+      orderId: '101',
+      seller,
+      committedPayloadSha256: '12'.repeat(32),
+      expiresAt,
+    });
+    expect(commit.receiveName).toBe('clearance_escrow.commit_delivery');
+
+    const reveal = await verifier.prepareReveal({
+      orderId: '101',
+      seller,
+      payloadPreimageHex: Buffer.from(JSON.stringify({ data: 'ok' })).toString('hex'),
+      schemaSha256: 'ef'.repeat(32),
+      committedPayloadSha256: '12'.repeat(32),
+      expiresAt,
+    });
+    expect(reveal.receiveName).toBe('clearance_escrow.reveal_delivery');
+
+    const refund = await verifier.prepareRefund({
+      orderId: '101',
+      caller: buyer,
+      expiresAt,
+    });
+    expect(refund.receiveName).toBe('clearance_escrow.claim_timeout_refund');
+
+    // Verify commit movement does not require a CIS-2 transfer event
+    vi.spyOn(CIS2Contract, 'create').mockResolvedValue({
+      balanceOf: vi.fn().mockResolvedValue(90000n),
+    } as unknown as CIS2Contract);
+    const blockHash = BlockHash.fromHexString('11'.repeat(32));
+    const commitClient = makeClient({
+      getBlockItemStatus: vi.fn().mockResolvedValue({
+        status: 'finalized',
+        outcome: {
+          blockHash,
+          summary: {
+            type: TransactionSummaryType.AccountTransaction,
+            transactionType: TransactionKindString.Update,
+            sender: AccountAddress.fromBase58(seller),
+            cost: CcdAmount.fromMicroCcd(9000n),
+            events: [
+              {
+                tag: TransactionEventTag.Updated,
+                address: ContractAddress.create(13378n, 0n),
+                receiveName: ReceiveName.fromString('clearance_escrow.commit_delivery'),
+                message: Parameter.fromHexString(commit.parameterHex),
+                amount: CcdAmount.zero(),
+                events: [],
+              },
+            ],
+          },
+        },
+      }),
+      invokeContract: vi.fn().mockImplementation(async ({ method }: { method: ReceiveName.Type }) => {
+        if (method.toString() === 'clearance_cis2_teurq.balanceOf') {
+          return { tag: 'success', returnValue: ReturnValue.fromBuffer(Buffer.from('010000', 'hex')) };
+        }
+        return { tag: 'success', usedEnergy: Energy.create(4200n) };
+      }),
+    });
+    const verified = await new TestnetEscrowVerifier(commitClient, deployment).verifyMovement({
+      phase: 'commit',
+      txHash: '55'.repeat(32),
+      orderId: '101',
+      buyer,
+      seller,
+      sellerBadgeId: '8b08000000000000',
+      amountMinor: '90000',
+      parameterHex: commit.parameterHex,
+    });
+    expect(verified.outcome).toBe('committed');
+    expect(verified.from).toBe(seller);
+    expect(verified.to).toBe('<13378, 0>');
   });
 });

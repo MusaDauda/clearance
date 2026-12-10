@@ -1,12 +1,16 @@
 import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { canonicalizeJson, ClearanceError, type TestnetEscrowLock, type TestnetEscrowVerifier } from '@clearance/sdk';
+import type { LiveEscrowOrderStore } from '../db/live-escrow-orders.js';
 import type { LiveOperationStore } from '../db/live-operations.js';
 
 const action = 'wallet-escrow-lock';
 const network = 'concordium-testnet';
 const path = '/api/v1/wallet/escrow-locks';
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+const uint64 = /^(?:0|[1-9][0-9]{0,19})$/;
+const hexHash = /^[0-9a-f]{64}$/;
+const hexBytes = /^(?:[0-9a-f]{2}){8,65535}$/;
 const textFields = ['orderId', 'seller', 'sellerBadgeId', 'agentPublicKeyHex', 'domainSha256',
   'deliverySchemaSha256', 'requiredField', 'amountMinor', 'expiresAt'] as const;
 const numberFields = ['categoryBit', 'slaSeconds'] as const;
@@ -28,9 +32,12 @@ function readOrder(body: unknown, buyer: string): TestnetEscrowLock {
 }
 
 export function registerLiveEscrowRoutes(
-  app: FastifyInstance, operations: LiveOperationStore, chain: TestnetEscrowVerifier,
+  app: FastifyInstance,
+  operations: LiveOperationStore,
+  chain: TestnetEscrowVerifier,
   authenticatedAccount: (req: FastifyRequest) => Promise<string>,
   deployment: { index: bigint; moduleReference: string },
+  orderStore?: LiveEscrowOrderStore,
 ) {
   async function load(buyer: string, operationId: string) {
     if (!uuid.test(operationId)) throw new ClearanceError('INVALID_OPERATION_ID', 'Expected a wallet operation ID', 400);
@@ -49,6 +56,52 @@ export function registerLiveEscrowRoutes(
       expiry: effect.expiry, estimatedExecutionEnergy: effect.estimatedExecutionEnergy,
     };
   }
+
+  async function verifyLifecycleTransition(
+    buyer: string,
+    orderId: string,
+    phase: 'commit' | 'release' | 'refund',
+    body: { txHash?: unknown; parameterHex?: unknown; committedPayloadSha256?: unknown; sender?: unknown },
+  ) {
+    if (!orderStore) {
+      throw new ClearanceError('ESCROW_STORE_UNCONFIGURED', 'Escrow order persistence is unavailable', 503);
+    }
+    if (!uint64.test(orderId) || typeof body?.txHash !== 'string' || !hexHash.test(body.txHash) ||
+        typeof body?.parameterHex !== 'string' || !hexBytes.test(body.parameterHex)) {
+      throw new ClearanceError('INVALID_WALLET_RECEIPT', 'Expected txHash and parameterHex for the escrow transition', 400);
+    }
+    if (phase === 'commit' && (typeof body.committedPayloadSha256 !== 'string' || !hexHash.test(body.committedPayloadSha256))) {
+      throw new ClearanceError('INVALID_WALLET_RECEIPT', 'Expected committedPayloadSha256 for delivery commit', 400);
+    }
+    if (phase === 'refund' && body.sender !== undefined && typeof body.sender !== 'string') {
+      throw new ClearanceError('INVALID_WALLET_RECEIPT', 'Expected a string sender address', 400);
+    }
+    const order = await orderStore.getByOrderId(buyer, orderId);
+    if (!order) {
+      throw new ClearanceError('ESCROW_ORDER_NOT_FOUND', 'No matching escrow order for this wallet', 404);
+    }
+    const receipt = await chain.verifyMovement({
+      phase,
+      txHash: body.txHash,
+      orderId,
+      buyer: order.buyer_account,
+      seller: order.seller_account,
+      sender: typeof body.sender === 'string' ? body.sender : undefined,
+      sellerBadgeId: order.seller_badge_id,
+      amountMinor: order.amount_minor,
+      parameterHex: body.parameterHex,
+    });
+    if (phase === 'commit') {
+      return orderStore.recordCommitted(buyer, orderId, body.txHash, body.committedPayloadSha256 as string, receipt);
+    }
+    return orderStore.recordSettled(buyer, orderId, phase === 'release' ? 'released' : 'refunded', body.txHash, receipt);
+  }
+
+  app.get(path, async (req, reply) => {
+    const buyer = await authenticatedAccount(req);
+    const orders = orderStore ? await orderStore.listByPrincipal(buyer) : [];
+    return reply.header('Cache-Control', 'no-store').send({ orders });
+  });
 
   app.post(path, { bodyLimit: 4096 }, async (req, reply) => {
     const buyer = await authenticatedAccount(req);
@@ -77,7 +130,7 @@ export function registerLiveEscrowRoutes(
       const buyer = await authenticatedAccount(req);
       const { operationId } = req.params;
       const txHash = req.body?.txHash;
-      if (typeof txHash !== 'string' || !/^[0-9a-f]{64}$/.test(txHash)) {
+      if (typeof txHash !== 'string' || !hexHash.test(txHash)) {
         throw new ClearanceError('INVALID_WALLET_RECEIPT', 'Expected a Concordium transaction hash', 400);
       }
       const { step, effect } = await load(buyer, operationId);
@@ -96,7 +149,31 @@ export function registerLiveEscrowRoutes(
       await operations.recordFinalizedReceipt(buyer, operationId, step.step_number, txHash, {
         outcome: 'success', block: receipt.blockHash, details: receipt,
       });
+      if (orderStore) {
+        await orderStore.recordLocked(buyer, {
+          orderId: effect.orderId,
+          buyerAccount: effect.buyer,
+          sellerAccount: effect.seller,
+          sellerBadgeId: effect.sellerBadgeId,
+          amountMinor: effect.amountMinor,
+          slaDeadlineAt: new Date(Date.parse(receipt.blockTime) + effect.slaSeconds * 1000),
+          lockOperationId: operationId,
+          lockTxHash: txHash,
+          receipt,
+        });
+      }
       return reply.header('Cache-Control', 'no-store').send(view(operationId, await load(buyer, operationId)));
     },
   );
+
+  for (const phase of ['commit', 'release', 'refund'] as const) {
+    app.post<{
+      Params: { orderId: string };
+      Body: { txHash?: unknown; parameterHex?: unknown; committedPayloadSha256?: unknown; sender?: unknown };
+    }>(`${path}/:orderId/${phase}`, { bodyLimit: 4096 }, async (req, reply) => {
+      const buyer = await authenticatedAccount(req);
+      const order = await verifyLifecycleTransition(buyer, req.params.orderId, phase, req.body ?? {});
+      return reply.header('Cache-Control', 'no-store').send({ order });
+    });
+  }
 }
