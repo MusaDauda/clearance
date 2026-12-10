@@ -40,14 +40,30 @@ services:
       - key: REPUTATION_CONTRACT_INDEX
         value: '13379'
       - key: USE_POSTGRES
-        sync: false
+        value: 'true'
       - key: DATABASE_URL
-        sync: false
+        fromDatabase:
+          name: clearance-testnet-db
+          property: connectionString
       - key: CLEARANCE_WALLET_ORIGIN
-        sync: false
+        value: https://clearance.cv
       - key: CLEARANCE_DOSSIER_SIGNING_KEY_PEM
         sync: false
       - key: CLEARANCE_OPERATOR_ACCOUNT
         sync: false
       - key: CLEARANCE_OPERATOR_SIGNING_KEY_HEX
         sync: false
+      - key: CLEARANCE_SELLER_ACCOUNT
+        sync: false
+      - key: CLEARANCE_SELLER_SIGNING_KEY_HEX
+        sync: false
+      - key: CLEARANCE_BASE_TEST_SPONSOR_KEY_HEX
+        sync: false
+      - key: CLEARANCE_SOLANA_TEST_SPONSOR_KEY_HEX
+        sync: false
+
+databases:
+  - name: clearance-testnet-db
+    plan: free
+    databaseName: clearance_live
+    user: clearance_api
