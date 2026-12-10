@@ -448,74 +448,6 @@ function ClearanceApplication() {
     setTheme((t) => (t === 'dark' ? 'light' : 'dark'));
   }, []);
 
-  if (isPublicRoute(route)) {
-    return (
-      <>
-        <PublicLayout
-          route={route}
-          onNavigate={navigate}
-          theme={theme}
-          onToggleTheme={toggleTheme}
-          onOpenPalette={() => setPaletteOpen(true)}
-        >
-          {(route === '/' ||
-            route === '/home' ||
-            route === '/product' ||
-            route === '/product/firewall' ||
-            route === '/product/gateway' ||
-            route === '/product/web3id' ||
-            route === '/enterprise') && (
-            <LandingAndProductPages route={route} onNavigate={navigate} />
-          )}
-          {(route === '/pricing' ||
-            route === '/customers/nordic-clearing' ||
-            route === '/company' ||
-            route === '/contact') && (
-            <PricingCompanyAndContactPages route={route} onNavigate={navigate} />
-          )}
-          {(route === '/trust' ||
-            route === '/status' ||
-            route === '/docs' ||
-            route === '/support') && (
-            <TrustDocsAndSupportPages route={route} onNavigate={navigate} />
-          )}
-          {(route.startsWith('/legal/') || route === '/signin') && (
-            <LegalAndAuthPages route={route} onNavigate={navigate} />
-          )}
-        </PublicLayout>
-
-        <CommandPalette
-          open={paletteOpen}
-          onOpenChange={setPaletteOpen}
-          onNavigate={navigate}
-          onOpenKillSwitch={() => {
-            navigate('/command');
-            setKillSwitchOpen(true);
-          }}
-          onResetDemo={handleResetDemo}
-          onQuickFaucet={handleQuickFaucet}
-          onQuickDelegate={handleQuickDelegate}
-        />
-      </>
-    );
-  }
-
-  const consoleRoute = route as ConsoleRoutePath;
-  const effectiveOpState: OperationalState =
-    opState !== 'live'
-      ? opState
-      : isTestnetPilot
-        ? hostedOverviewQuery.isError && !hostedOverviewQuery.data
-          ? 'error'
-          : hostedOverviewQuery.isLoading && !hostedOverviewQuery.data
-            ? 'loading'
-            : 'live'
-        : telemetryQuery.isError
-          ? 'error'
-          : telemetryQuery.isLoading && !telemetryQuery.data
-            ? 'loading'
-            : 'live';
-
   const testnetAgents = useMemo<SubAgentItem[]>(() => {
     if (!isTestnetPilot || !ho) return [];
     return ho.agents.map((a) => ({
@@ -801,6 +733,74 @@ function ClearanceApplication() {
     ];
     return auditCategory === 'ALL' ? events : events.filter((e) => e.category === auditCategory);
   }, [isTestnetPilot, ho, auditCategory]);
+
+  if (isPublicRoute(route)) {
+    return (
+      <>
+        <PublicLayout
+          route={route}
+          onNavigate={navigate}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          onOpenPalette={() => setPaletteOpen(true)}
+        >
+          {(route === '/' ||
+            route === '/home' ||
+            route === '/product' ||
+            route === '/product/firewall' ||
+            route === '/product/gateway' ||
+            route === '/product/web3id' ||
+            route === '/enterprise') && (
+            <LandingAndProductPages route={route} onNavigate={navigate} />
+          )}
+          {(route === '/pricing' ||
+            route === '/customers/nordic-clearing' ||
+            route === '/company' ||
+            route === '/contact') && (
+            <PricingCompanyAndContactPages route={route} onNavigate={navigate} />
+          )}
+          {(route === '/trust' ||
+            route === '/status' ||
+            route === '/docs' ||
+            route === '/support') && (
+            <TrustDocsAndSupportPages route={route} onNavigate={navigate} />
+          )}
+          {(route.startsWith('/legal/') || route === '/signin') && (
+            <LegalAndAuthPages route={route} onNavigate={navigate} />
+          )}
+        </PublicLayout>
+
+        <CommandPalette
+          open={paletteOpen}
+          onOpenChange={setPaletteOpen}
+          onNavigate={navigate}
+          onOpenKillSwitch={() => {
+            navigate('/command');
+            setKillSwitchOpen(true);
+          }}
+          onResetDemo={handleResetDemo}
+          onQuickFaucet={handleQuickFaucet}
+          onQuickDelegate={handleQuickDelegate}
+        />
+      </>
+    );
+  }
+
+  const consoleRoute = route as ConsoleRoutePath;
+  const effectiveOpState: OperationalState =
+    opState !== 'live'
+      ? opState
+      : isTestnetPilot
+        ? hostedOverviewQuery.isError && !hostedOverviewQuery.data
+          ? 'error'
+          : hostedOverviewQuery.isLoading && !hostedOverviewQuery.data
+            ? 'loading'
+            : 'live'
+        : telemetryQuery.isError
+          ? 'error'
+          : telemetryQuery.isLoading && !telemetryQuery.data
+            ? 'loading'
+            : 'live';
 
   return (
     <>
