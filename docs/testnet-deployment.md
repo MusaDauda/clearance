@@ -10,7 +10,7 @@ Run `node scripts/smoke-treasury-pilot.mjs https://<render-service-host>` from t
 
 The pilot exposes Treasury chain capabilities. The remaining settlement and hosted agent deployment is tracked separately in the migration plan.
 
-For authenticated wallet operations, apply the migrations in order through `005_live_registry_submissions.sql`. Set `USE_POSTGRES=true`, `DATABASE_URL` for the live API role, and `CLEARANCE_WALLET_ORIGIN` to the exact origin. The API issues a 90-second challenge at `POST /api/v1/wallet/challenge` and exchanges a valid wallet signature at `POST /api/v1/wallet/session` for a 15-minute token. Treasury uses that session and saves a mint intent when the API is configured for it.
+For authenticated wallet operations, apply the migrations in `apps/api/migrations/` in order from `001_clearance_schema.sql` through `010_live_operations_portal.sql`. Set `USE_POSTGRES=true`, `DATABASE_URL` for the live API role, and `CLEARANCE_WALLET_ORIGIN` to the exact origin. To enable signed Article 12 compliance dossier exports and automated SLA timeout refund relayer execution, also configure `CLEARANCE_DOSSIER_SIGNING_KEY_PEM`, `CLEARANCE_OPERATOR_ACCOUNT`, and `CLEARANCE_OPERATOR_SIGNING_KEY_HEX` as environment secrets. The API issues a 90-second challenge at `POST /api/v1/wallet/challenge` and exchanges a valid wallet signature at `POST /api/v1/wallet/session` for a 15-minute token.
 
 ## Register a Testnet agent key and badge
 

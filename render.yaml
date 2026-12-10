@@ -23,3 +23,31 @@ services:
         value: '13358'
       - key: CIS2_TEURQ_MODULE_REFERENCE
         value: 1237b06c22fbf1dd7f20531cb7791f1f995ad8be7165d67f2df151d1e50b9bde
+      - key: CIS8_CONTRACT_INDEX
+        value: '12801'
+      - key: CIS8_MODULE_REFERENCE
+        value: 3236c12fade1b559935906df2e0e43a372234eac5d40599d6e6cb12cdd6b9afd
+      - key: CIS8004_CONTRACT_INDEX
+        value: '12802'
+      - key: CIS8004_MODULE_REFERENCE
+        value: 0e57473715d1c2a364fa626b8783688db32b7fac9d0e2fc97043da91e1a7d3eb
+      - key: SWARM_REGISTRY_CONTRACT_INDEX
+        value: '13377'
+      - key: ESCROW_CONTRACT_INDEX
+        value: '13378'
+      - key: ESCROW_MODULE_REFERENCE
+        value: 6637f6d8b3b86bbe55b1bf55a37510b502d3e36326879efbfb848add810bd2ca
+      - key: REPUTATION_CONTRACT_INDEX
+        value: '13379'
+      - key: USE_POSTGRES
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: CLEARANCE_WALLET_ORIGIN
+        sync: false
+      - key: CLEARANCE_DOSSIER_SIGNING_KEY_PEM
+        sync: false
+      - key: CLEARANCE_OPERATOR_ACCOUNT
+        sync: false
+      - key: CLEARANCE_OPERATOR_SIGNING_KEY_HEX
+        sync: false
