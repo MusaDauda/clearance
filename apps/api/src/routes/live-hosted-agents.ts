@@ -309,14 +309,15 @@ export function registerLiveHostedAgentRoutes(
     };
   }
 
-  const hostedExecutionEnabled = Boolean(
-    cfg.operatorAccount &&
-      cfg.operatorSigningKeyHex &&
-      cfg.sellerAccount &&
-      cfg.sellerSigningKeyHex &&
-      cfg.contracts.escrowModuleReference &&
-      cfg.contracts.swarmModuleReference,
-  );
+  const missingExecutionSettings = Object.entries({
+    CLEARANCE_OPERATOR_ACCOUNT: cfg.operatorAccount,
+    CLEARANCE_OPERATOR_SIGNING_KEY_HEX: cfg.operatorSigningKeyHex,
+    CLEARANCE_SELLER_ACCOUNT: cfg.sellerAccount,
+    CLEARANCE_SELLER_SIGNING_KEY_HEX: cfg.sellerSigningKeyHex,
+    ESCROW_MODULE_REFERENCE: cfg.contracts.escrowModuleReference,
+    SWARM_REGISTRY_MODULE_REFERENCE: cfg.contracts.swarmModuleReference,
+  }).filter(([, value]) => !value).map(([name]) => name);
+  const hostedExecutionEnabled = missingExecutionSettings.length === 0;
 
   function submitHostedUpdate(params: Parameters<ConcordiumLiveBridge['submitPinnedContractUpdate']>[0]) {
     const sponsor = cfg.sponsor?.account === sellerAccount && params.senderAccount === sellerAccount
@@ -465,6 +466,7 @@ export function registerLiveHostedAgentRoutes(
     return reply.headers(noStore).send({
       network: 'concordium-testnet',
       hostedExecutionEnabled,
+      missingExecutionSettings,
       sponsorAccount: cfg.sponsor?.account ?? null,
       dossierSignerEnabled: Boolean(cfg.dossierSigningKeyPem),
       buyerAccount,
@@ -567,6 +569,7 @@ export function registerLiveHostedAgentRoutes(
       moduleReference: signers.escrowModuleRef,
       contractName: 'clearance_escrow',
       entrypoint: 'lock_escrow',
+      beforeBroadcast: (lockTxHash) => updateRunByOrder(orderId, 'processing', { lockTxHash }),
       senderAccount: signers.buyerAccount,
       senderSigningKeyHex: signers.buyerKey,
       payload: {
@@ -590,6 +593,7 @@ export function registerLiveHostedAgentRoutes(
       moduleReference: signers.escrowModuleRef,
       contractName: 'clearance_escrow',
       entrypoint: 'commit_delivery',
+      beforeBroadcast: (commitTxHash) => updateRunByOrder(orderId, 'processing', { commitTxHash }),
       senderAccount: signers.sellerAccount,
       senderSigningKeyHex: signers.sellerKey,
       payload: {
@@ -604,6 +608,7 @@ export function registerLiveHostedAgentRoutes(
       moduleReference: signers.escrowModuleRef,
       contractName: 'clearance_escrow',
       entrypoint: 'reveal_delivery',
+      beforeBroadcast: (releaseTxHash) => updateRunByOrder(orderId, 'processing', { releaseTxHash }),
       senderAccount: signers.sellerAccount,
       senderSigningKeyHex: signers.sellerKey,
       payload: {
@@ -724,6 +729,7 @@ export function registerLiveHostedAgentRoutes(
       moduleReference: signers.escrowModuleRef,
       contractName: 'clearance_escrow',
       entrypoint: 'lock_escrow',
+      beforeBroadcast: (lockTxHash) => updateRunByOrder(orderId, 'processing', { lockTxHash }),
       senderAccount: signers.buyerAccount,
       senderSigningKeyHex: signers.buyerKey,
       payload: {
@@ -748,6 +754,7 @@ export function registerLiveHostedAgentRoutes(
       moduleReference: signers.escrowModuleRef,
       contractName: 'clearance_escrow',
       entrypoint: 'commit_delivery',
+      beforeBroadcast: (commitTxHash) => updateRunByOrder(orderId, 'processing', { commitTxHash }),
       senderAccount: signers.sellerAccount,
       senderSigningKeyHex: signers.sellerKey,
       payload: {
@@ -761,6 +768,7 @@ export function registerLiveHostedAgentRoutes(
       moduleReference: signers.escrowModuleRef,
       contractName: 'clearance_escrow',
       entrypoint: 'reveal_delivery',
+      beforeBroadcast: (releaseTxHash) => updateRunByOrder(orderId, 'processing', { releaseTxHash }),
       senderAccount: signers.sellerAccount,
       senderSigningKeyHex: signers.sellerKey,
       payload: {

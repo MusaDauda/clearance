@@ -30,7 +30,7 @@ export function ApprovalsView({
 
   const [reviewerNote, setReviewerNote] = useState('Verified vendor contract and budget allocation.');
   const [busyId, setBusyId] = useState<number | null>(null);
-  const [notice, setNotice] = useState<{ variant: 'success' | 'info' | 'error'; text: string } | null>(null);
+  const [notice, setNotice] = useState<{ variant: 'success' | 'info' | 'error'; text: string; receipt?: string } | null>(null);
 
   const [ruleName, setRuleName] = useState('');
   const [ruleMaxEur, setRuleMaxEur] = useState('75');
@@ -90,6 +90,7 @@ export function ApprovalsView({
           const tx = String(res.data.run.details.releaseTxHash ?? res.data.run.details.approvalTxHash ?? '');
           setNotice({
             variant: 'success',
+            receipt: String(res.data.run.details.ccdscanUrl ?? ''),
             text: `Approved & settled Order #${orderId} on Concordium Testnet (tx ${shortHash(tx, 10, 8)}).`,
           });
           onChanged();
@@ -186,7 +187,7 @@ export function ApprovalsView({
       {notice && (
         <Alert variant={notice.variant}>
           <AlertTitle>Approval Decision Recorded</AlertTitle>
-          <AlertDescription>{notice.text}</AlertDescription>
+          <AlertDescription>{notice.text} {notice.receipt && <a href={notice.receipt} target="_blank" rel="noreferrer">View receipt</a>}</AlertDescription>
         </Alert>
       )}
 

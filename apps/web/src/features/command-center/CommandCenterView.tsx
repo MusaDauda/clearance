@@ -1225,13 +1225,14 @@ export function CommandCenterView({
         open={delegateOpen}
         onOpenChange={setDelegateOpen}
         principalAccount={principal?.principalAccount ?? ''}
-        defaultPerTxMinor={principal?.autoSpendCapMinor}
-        defaultDailyMinor={principal?.dailySwarmCapMinor}
+        defaultPerTxMinor={testnetPilot ? 100_000_000 : principal?.autoSpendCapMinor}
+        defaultDailyMinor={testnetPilot ? 500_000_000 : principal?.dailySwarmCapMinor}
         onChanged={onChanged}
         onCreated={(agent, txHash) => {
           setFeedback({
             variant: 'success',
             title: `Delegated ${agent.handle} (${agent.chainNamespace})`,
+            receipt: testnetPilot && txHash ? `https://testnet.ccdscan.io/?dcount=1&dentity=transaction&dhash=${txHash}` : undefined,
             detail: testnetPilot && txHash
               ? `Concordium swarm delegation finalized · tx ${shortHash(txHash, 12, 8)}`
               : txHash

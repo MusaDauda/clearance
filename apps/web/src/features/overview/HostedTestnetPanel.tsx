@@ -14,7 +14,7 @@ export function HostedTestnetPanel() {
   const overview = useQuery({
     queryKey: ['hosted', 'overview'],
     queryFn: api.hostedOverview,
-    refetchInterval: 30_000,
+    refetchInterval: query => query.state.data?.runs.some(run => run.state === 'processing') ? 4_000 : 15_000,
   });
 
   const [busyAction, setBusyAction] = useState<string | null>(null);
@@ -369,8 +369,8 @@ export function HostedTestnetPanel() {
       {/* Finalized Concordium Testnet Settlement Receipts */}
       <Card>
         <CardHeader>
-          <CardTitle>Finalized Concordium Testnet Receipts</CardTitle>
-          <CardDescription>Verified on-chain escrow releases and timeout refunds with direct CCDScan links.</CardDescription>
+          <CardTitle>Concordium Testnet Transactions</CardTitle>
+          <CardDescription>Follow submitted transactions on CCDScan as each order moves through escrow.</CardDescription>
         </CardHeader>
         <CardPanel>
           <Table>
@@ -385,7 +385,7 @@ export function HostedTestnetPanel() {
             </TableHeader>
             <TableBody>
               {data.runs
-                .filter((r) => r.state === 'released' || r.state === 'refunded')
+                .filter((r) => r.state === 'released' || r.state === 'refunded' || r.state === 'processing')
                 .map((run) => (
                   <TableRow key={run.runId}>
                     <TableCell className="font-mono text-xs">#{run.orderId}</TableCell>
