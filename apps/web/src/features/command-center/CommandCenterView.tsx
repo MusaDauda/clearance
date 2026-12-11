@@ -1,3 +1,5 @@
+import { useConcordiumWallet } from '@/lib/wallet';
+import { WalletAgentPanel } from './WalletAgentPanel';
 import { useEffect, useId, useState } from 'react';
 import {
   Check,
@@ -326,6 +328,7 @@ export function CommandCenterView({
   onChanged: () => void;
   testnetPilot?: boolean;
 }) {
+  const connectedWallet = useConcordiumWallet();
   const [command, setCommand] = useState((testnetPilot ? TESTNET_COMMANDS : PRESET_COMMANDS)[0]!.command);
   const [busy, setBusy] = useState(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
@@ -634,6 +637,7 @@ export function CommandCenterView({
 
   return (
     <div className="space-y-5">
+      {testnetPilot && <WalletAgentPanel key={connectedWallet.accountAddress} />}
       <Card>
         <CardPanel className="grid gap-5 py-4 lg:grid-cols-12 lg:items-center">
           <div className="flex flex-col justify-between gap-3.5 lg:col-span-5 lg:border-r lg:border-border/70 lg:pr-5">

@@ -60,6 +60,9 @@ importers:
       '@noble/curves':
         specifier: 1.9.1
         version: 1.9.1
+      '@noble/hashes':
+        specifier: 1.8.0
+        version: 1.8.0
       '@tanstack/react-query':
         specifier: ^5.67.2
         version: 5.108.4(@types/react@19.3.3)(react@19.3.1)

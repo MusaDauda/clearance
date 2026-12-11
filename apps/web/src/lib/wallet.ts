@@ -15,6 +15,7 @@ export interface BrowserWalletTxRequest {
 }
 
 export interface ConcordiumInjectedProvider {
+  getSelectedChain?: () => Promise<string | undefined>;
   connect: () => Promise<string | undefined>;
   getMostRecentlySelectedAccount?: () => Promise<string | undefined>;
   signMessage?: (
