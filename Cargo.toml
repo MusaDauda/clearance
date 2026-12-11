@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "contracts/agent-budget",
     "contracts/swarm-registry",
     "contracts/cis2-teurq",
     "contracts/commit-reveal-escrow",
@@ -22,3 +23,4 @@ opt-level = "s"
 lto = true
 codegen-units = 1
 panic = "abort"
+

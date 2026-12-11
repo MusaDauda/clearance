@@ -471,6 +471,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "clearance-agent-budget"
+version = "0.1.0"
+dependencies = [
+ "concordium-cis2",
+ "concordium-std",
+]
+
+[[package]]
 name = "clearance-cis2-teurq"
 version = "0.1.0"
 dependencies = [

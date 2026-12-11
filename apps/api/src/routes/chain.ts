@@ -15,6 +15,9 @@ export function registerChainReadRoutes(
   ctx: Pick<ApiContext, 'config' | 'liveChain'>,
   sandbox?: ApiContext['simulator'],
 ): void {
+  app.get<{Params:{account:string;key:string}}>('/api/v1/chain/agent-budget/:account/:key', async req =>
+    ctx.liveChain.getAgentBudget(req.params.account, req.params.key));
+
   const tokenDeployment = () => readTeurqDeployment(ctx.config);
 
   app.get('/api/v1/chain/teurq/faucet', async () => {
@@ -176,3 +179,4 @@ export async function registerChainRoutes(app: FastifyInstance, ctx: ApiContext)
     return reply.status(201).send({ audit, ccdscanUrl });
   });
 }
+

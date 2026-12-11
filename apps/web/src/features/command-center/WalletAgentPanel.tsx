@@ -1,3 +1,4 @@
+import { WalletBudget } from './WalletBudget';
 import { useState } from 'react';
 import { AccountAddress, AccountTransactionType, CcdAmount, ContractAddress, Energy, ReceiveName } from '@concordium/web-sdk';
 import { secp256k1 } from '@noble/curves/secp256k1';
@@ -50,7 +51,9 @@ export function WalletAgentPanel() {
   });
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
-  function save(next: Agent) { localStorage.setItem(storageKey, JSON.stringify(next)); setAgent(next); }
+  const archiveKey = storageKey + ".registered";
+  const [registered, setRegistered] = useState<Agent[]>(() => JSON.parse(localStorage.getItem(archiveKey) ?? "[]"));
+  function save(next: Agent) { if (next.complete || agent?.complete) { const item = next.complete ? next : agent!; const list = [...registered.filter(a => a.key !== item.key), item]; localStorage.setItem(archiveKey, JSON.stringify(list)); setRegistered(list); } localStorage.setItem(storageKey, JSON.stringify(next)); setAgent(next); }
   async function act(create: boolean) {
     setBusy(true); setMessage('');
     try {
@@ -100,5 +103,6 @@ export function WalletAgentPanel() {
       {!agent.complete && <Button disabled={busy} onClick={() => void act(false)}>{agent.registration ? 'Resume registration' : 'Register with my wallet'}</Button>}
       {agent.registration && <a className="block underline" href={receipt(agent.registration)} target="_blank" rel="noreferrer">Key registration receipt</a>}
       {agent.badge && <a className="block underline" href={receipt(agent.badge)} target="_blank" rel="noreferrer">Agent badge receipt</a>}</div>}
-    <p role="status">{message}</p></section>;
+    <p role="status">{message}</p>{registered.length > 0 && <label>Registered agent <select value={agent?.complete ? agent.key : ""} onChange={e => {const a=registered.find(item=>item.key===e.target.value);if(a)save(a);}} disabled={busy || Boolean(agent?.registration && !agent.complete)}><option value="">Select registered agent</option>{registered.map(a=><option key={a.key} value={a.key}>{a.chain} · {a.key.slice(0,12)}</option>)}</select></label>}{agent?.complete && agent.account === accountAddress && <WalletBudget key={agent.key} account={agent.account} publicKey={agent.key}/>}</section>;
 }
+

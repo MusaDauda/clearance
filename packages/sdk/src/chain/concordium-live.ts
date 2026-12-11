@@ -251,6 +251,26 @@ export class ConcordiumLiveBridge {
     return { latestBlockHash: block.toString() };
   }
 
+  async getAgentBudget(address: string, key: string) {
+    if (this.network !== 'testnet' || !/^(?:[a-f0-9]{64}|0[23][a-f0-9]{64})$/i.test(key))
+      throw new ClearanceError('INVALID_AGENT', 'Expected a Testnet agent public key', 400);
+    const account = parseTeurqAccount(address);
+    const client = this.createClient();
+    const block = (await client.getConsensusStatus()).lastFinalizedBlock;
+    const length = Buffer.alloc(4);
+    length.writeUInt32LE(key.length / 2);
+    const result = await client.invokeContract({
+      contract: ContractAddress.create(13385n, 0n),
+      method: ReceiveName.fromString('agent_budget.view_budget'),
+      parameter: Parameter.fromBuffer(Uint8Array.from(Buffer.concat([AccountAddress.toBuffer(account), length, Buffer.from(key, 'hex')])).buffer),
+    }, block);
+    if (result.tag !== 'success' || !result.returnValue) throw new ClearanceError('BUDGET_UNAVAILABLE', 'Budget lookup failed', 503);
+    const data = Buffer.from(result.returnValue.buffer);
+    if (data.length === 1 && data[0] === 0) return {budget:null};
+    if (data.length !== 41 || data[0] !== 1) throw new ClearanceError('BUDGET_UNAVAILABLE', 'Unexpected contract response', 503);
+    return {budget:{balance:data.readBigUInt64LE(1).toString(),auto:data.readBigUInt64LE(9).toString(),daily:data.readBigUInt64LE(17).toString()}};
+  }
+
   async getTeurqBalance(deployment: TestnetTeurqDeployment, address: string) {
     const account = parseTeurqAccount(address);
     const { client, contract, block } = await this.verifyTeurqDeployment(deployment);
@@ -1184,3 +1204,5 @@ export class ConcordiumLiveBridge {
     throw new ClearanceError('ESCROW_AWAITING_FINALITY', `Transaction ${txHash} did not finalize before poll deadline`, 409);
   }
 }
+
+
