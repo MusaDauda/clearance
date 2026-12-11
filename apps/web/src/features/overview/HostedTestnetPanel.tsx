@@ -21,22 +21,27 @@ export function HostedTestnetPanel() {
   const [notice, setNotice] = useState<{ variant: 'success' | 'info' | 'error'; title: string; detail: string; link?: string } | null>(null);
 
   const data = overview.data;
+  const [alias, setAlias] = useState('');
+  const [price, setPrice] = useState('75');
+  const agent = data?.agents.find(item => item.alias === alias && !item.revoked);
+  const amount = /^\d{1,9}(\.\d{1,6})?$/.test(price) ? Math.round(Number(price) * 1_000_000) : 0;
+  const terms = { agentAlias: alias, merchantDomain: 'clearance.cv', amountMinor: String(amount) };
 
   async function refresh() {
     await queryClient.invalidateQueries({ queryKey: ['hosted', 'overview'] });
   }
 
-  async function runUnderCap() {
+  async function runUnderCap(custom = false) {
     setBusyAction('under-cap');
-    setNotice({ variant: 'info', title: 'Submitting Base Under-Cap Order', detail: 'Locking 0.09 tEURQ in Concordium Testnet escrow, committing delivery, and releasing to sellerâ€¦' });
+    setNotice({ variant: 'info', title: 'Submitting order', detail: 'Locking payment in Concordium Testnet escrow, committing delivery, and releasing to sellerâ€¦' });
     try {
-      const res = await api.hostedUnderCapOrder();
+      const res = await api.hostedUnderCapOrder(custom ? terms : undefined);
       if (!res.ok || !res.data.run) throw new Error(res.data.message ?? 'Under-cap order failed');
       const link = typeof res.data.run.details.ccdscanUrl === 'string' ? res.data.run.details.ccdscanUrl : undefined;
       setNotice({
         variant: 'success',
         title: `Order #${res.data.run.orderId} Released on Concordium Testnet`,
-        detail: `Base agent paid 0.09 tEURQ via commit-reveal escrow.`,
+        detail: `Payment released to the seller.`,
         link,
       });
       await refresh();
@@ -47,16 +52,16 @@ export function HostedTestnetPanel() {
     }
   }
 
-  async function runOverCap() {
+  async function runOverCap(custom = false) {
     setBusyAction('over-cap');
     setNotice(null);
     try {
-      const res = await api.hostedOverCapOrder();
+      const res = await api.hostedOverCapOrder(custom ? terms : undefined);
       if (!res.ok || !res.data.run) throw new Error(res.data.message ?? 'Over-cap hold failed');
       setNotice({
         variant: 'info',
-        title: `Solana Order #${res.data.run.orderId} Held for Approval`,
-        detail: 'Amount 0.15 tEURQ exceeds the 0.10 tEURQ per-transaction cap. Review and approve below to settle on-chain.',
+        title: `Order #${res.data.run.orderId} Held for Approval`,
+        detail: 'Amount exceeds the selected agent’s per-transaction cap. Review and approve below to settle on-chain.',
       });
       await refresh();
     } catch (err) {
@@ -76,7 +81,7 @@ export function HostedTestnetPanel() {
       setNotice({
         variant: 'success',
         title: `Approved & Released Order #${orderId}`,
-        detail: 'On-chain owner approval finalized and 0.15 tEURQ released to the verified seller.',
+        detail: 'On-chain owner approval finalized and payment released to the verified seller.',
         link,
       });
       await refresh();
@@ -246,6 +251,16 @@ export function HostedTestnetPanel() {
           </div>
         </CardHeader>
         <CardPanel className="flex flex-wrap gap-2">
+          <label>Agent <select value={alias} onChange={e => setAlias(e.target.value)}>
+            <option value="">Select an agent</option>
+            {data.agents.filter(a => !a.revoked).map(a => <option key={a.alias} value={a.alias}>{a.label} ({a.alias})</option>)}
+          </select></label>
+          <label>Price (tEURQ) <input value={price} onChange={e => setPrice(e.target.value)} inputMode="decimal" /></label>
+          {agent && <span>Per order {Number(agent.perTxCapMinor) / 1e6} · Daily {Number(agent.dailyCapMinor) / 1e6} tEURQ</span>}
+          <Button disabled={!agent || !amount || amount > Number(agent.dailyCapMinor) || !!busyAction || !data.hostedExecutionEnabled}
+            onClick={() => void (amount > Number(agent?.perTxCapMinor) ? runOverCap(true) : runUnderCap(true))}>
+            {agent && amount > Number(agent.perTxCapMinor) ? 'Request approval' : 'Purchase'}
+          </Button>
           <Button disabled={Boolean(busyAction) || !data.hostedExecutionEnabled} onClick={() => void runUnderCap()}>
             <Zap className="mr-1.5 h-4 w-4" />
             {busyAction === 'under-cap' ? 'Settling Base Orderâ€¦' : 'Base Under-Cap Order (0.09 tEURQ)'}
@@ -325,7 +340,8 @@ export function HostedTestnetPanel() {
                     <div className="font-mono text-xs text-muted-foreground">{agent.alias}</div>
                   </TableCell>
                   <TableCell className="font-mono text-xs">{agent.namespace}</TableCell>
-                  <TableCell className="font-mono text-xs">{agent.badgeId}</TableCell>
+                  <TableCell className="font-mono text-xs">{agent.badgeId || 'Delegated key'}
+                    {agent.policyTxHash && <a className="block underline" target="_blank" rel="noreferrer" href={`https://testnet.ccdscan.io/?dcount=1&dentity=transaction&dhash=${agent.policyTxHash}`}>Delegation receipt</a>}</TableCell>
                   <TableCell className="font-mono text-xs">{formatEurMinor(Number(agent.perTxCapMinor), 'tEURQ')}</TableCell>
                   <TableCell>
                     <Badge variant={agent.revoked ? 'destructive' : 'success'}>
@@ -379,17 +395,12 @@ export function HostedTestnetPanel() {
                       <Badge variant={run.state === 'released' ? 'success' : 'info'}>{run.state}</Badge>
                     </TableCell>
                     <TableCell className="text-right">
-                      {typeof run.details.ccdscanUrl === 'string' && (
-                        <a
-                          href={run.details.ccdscanUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 font-mono text-xs underline"
-                        >
-                          {shortHash(String(run.details.releaseTxHash ?? run.details.refundTxHash ?? ''), 8, 6)}
-                          <ExternalLink className="h-3 w-3" />
-                        </a>
-                      )}
+                      {['approval', 'lock', 'commit', 'release', 'refund'].map(stage => {
+                        const hash = run.details[stage + 'TxHash'];
+                        return typeof hash === 'string' && /^[a-f0-9]{64}$/i.test(hash) &&
+                          <a key={stage} className="block underline" target="_blank" rel="noreferrer"
+                            href={`https://testnet.ccdscan.io/?dcount=1&dentity=transaction&dhash=${hash}`}>{stage} {shortHash(hash, 8, 6)}{stage === 'lock' && run.details.lockFeePayerAccount === data.sponsorAccount && data.sponsorAccount ? ' (sponsored)' : ''}</a>;
+                      })}
                     </TableCell>
                   </TableRow>
                 ))}

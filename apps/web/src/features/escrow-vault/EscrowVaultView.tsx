@@ -1,3 +1,4 @@
+import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Check,
@@ -55,6 +56,7 @@ type StatusFilter = 'all' | 'locked' | 'timeout_ready' | 'released' | 'refunded'
 type MerchantOption = 'acme-data.io' | 'bad-feed.io' | 'clearance.cv';
 
 interface NoticeState {
+  receipt?: string;
   variant: 'success' | 'error' | 'info';
   title: string;
   detail: string;
@@ -282,6 +284,10 @@ export function EscrowVaultView({
   const [drawerNotice, setDrawerNotice] = useState<NoticeState | null>(null);
 
   const [lockOpen, setLockOpen] = useState(false);
+  const fleet = useQuery({ queryKey: ['hosted', 'overview'], queryFn: api.hostedOverview, enabled: testnetPilot });
+  const [checkoutAlias, setCheckoutAlias] = useState('');
+  const activeAgents = fleet.data?.agents.filter(a => !a.revoked) ?? [];
+  const checkoutAgent = activeAgents.find(a => a.alias === checkoutAlias) ?? activeAgents[0];
   const [lockDomain, setLockDomain] = useState<MerchantOption>(testnetPilot ? 'clearance.cv' : 'acme-data.io');
   const [lockAmountEur, setLockAmountEur] = useState('25');
   const [lockSlaSecs, setLockSlaSecs] = useState(60);
@@ -648,8 +654,9 @@ export function EscrowVaultView({
     setLockPending(true);
     try {
       if (testnetPilot) {
-        const terms = { merchantDomain: lockDomain, amountMinor: String(amountMinor) };
-        const res = amountMinor > 100_000
+        if (!checkoutAgent) throw new Error('Select an active agent');
+        const terms = { agentAlias: checkoutAgent.alias, merchantDomain: lockDomain, amountMinor: String(amountMinor) };
+        const res = amountMinor > Number(checkoutAgent.perTxCapMinor)
           ? await api.hostedOverCapOrder(terms)
           : await api.hostedUnderCapOrder(terms);
         if (res.ok && res.data.run) {
@@ -660,8 +667,9 @@ export function EscrowVaultView({
               res.data.run.state === 'refunded'
                 ? `Locked & Reclaimed Timeout Order #${res.data.run.orderId} on Testnet`
                 : res.data.run.state === 'pending_approval'
-                  ? `Order #${res.data.run.orderId} Held in Approvals (> 0.10 tEURQ Auto-Cap)`
+                  ? `Order #${res.data.run.orderId} Held in Approvals (above the agent spending limit)`
                   : `Locked, Committed & Released Order #${res.data.run.orderId} on Testnet`,
+            receipt: String(res.data.run.details.ccdscanUrl ?? ''),
             detail: `${formatEurMinor(Number(res.data.run.amountMinor), 'tEURQ')} · <13378,0> clearance_escrow.`,
           });
           onChanged();
@@ -717,7 +725,7 @@ export function EscrowVaultView({
       {notice && (
         <Alert variant={notice.variant} className="relative pr-10">
           <AlertTitle>{notice.title}</AlertTitle>
-          <AlertDescription>{notice.detail}</AlertDescription>
+          <AlertDescription>{notice.detail} {notice.receipt && <a href={notice.receipt} target="_blank" rel="noreferrer">View receipt</a>}</AlertDescription>
           <button
             type="button"
             onClick={() => setNotice(null)}
@@ -1151,6 +1159,9 @@ export function EscrowVaultView({
                 </Alert>
               )}
 
+{testnetPilot && <label>Delegated agent <select value={checkoutAgent?.alias ?? ''} onChange={e => setCheckoutAlias(e.target.value)}>
+                {activeAgents.map(a => <option key={a.alias} value={a.alias}>{a.label} ({a.alias})</option>)}
+              </select></label>}
               <Field>
                 <FieldLabel>Merchant Domain</FieldLabel>
                 <Select

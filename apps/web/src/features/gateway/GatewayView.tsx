@@ -57,12 +57,17 @@ export function GatewayView({
   const [regPriceEur, setRegPriceEur] = useState('30');
   const [regBusy, setRegBusy] = useState(false);
 
+  const fleet = useQuery({ queryKey: ['hosted', 'overview'], queryFn: api.hostedOverview, enabled: testnetPilot });
+  const [checkoutAlias, setCheckoutAlias] = useState('');
+  const activeAgents = fleet.data?.agents.filter(a => !a.revoked) ?? [];
+  const checkoutAgent = activeAgents.find(a => a.alias === checkoutAlias) ?? activeAgents[0];
   const [orderDomain, setOrderDomain] = useState(testnetPilot ? 'clearance.cv' : 'bloomberg-feed.io');
   const [orderEur, setOrderEur] = useState('42.50');
   const [orderBusy, setOrderBusy] = useState(false);
   const [orderNotice, setOrderNotice] = useState<{
     variant: 'success' | 'warning' | 'error';
     text: string;
+    receipt?: string;
   } | null>(null);
 
   const [verifyHost, setVerifyHost] = useState(testnetPilot ? 'clearance.cv' : 'bloomberg-feed.io');
@@ -77,8 +82,9 @@ export function GatewayView({
     try {
       const amountMinor = Math.round(Number(orderEur) * 1_000_000);
       if (testnetPilot) {
-        if (amountMinor > 100_000) {
-          const res = await api.hostedOverCapOrder({ merchantDomain: orderDomain, amountMinor: String(amountMinor) });
+        if (!checkoutAgent) throw new Error('Select an active agent');
+        if (amountMinor > Number(checkoutAgent.perTxCapMinor)) {
+          const res = await api.hostedOverCapOrder({ agentAlias: checkoutAgent.alias, merchantDomain: orderDomain, amountMinor: String(amountMinor) });
           if (res.ok && res.data.run) {
             setOrderNotice({
               variant: 'warning',
@@ -91,10 +97,11 @@ export function GatewayView({
             });
           }
         } else {
-          const res = await api.hostedUnderCapOrder({ merchantDomain: orderDomain, amountMinor: String(amountMinor) });
+          const res = await api.hostedUnderCapOrder({ agentAlias: checkoutAgent.alias, merchantDomain: orderDomain, amountMinor: String(amountMinor) });
           if (res.ok && res.data.run) {
             setOrderNotice({
               variant: 'success',
+              receipt: String(res.data.run.details.ccdscanUrl ?? ''),
               text: `Order #${res.data.run.orderId} settled on Concordium Testnet (${(Number(res.data.run.amountMinor) / 1_000_000).toFixed(6)} tEURQ released to seller).`,
             });
           } else {
@@ -193,7 +200,7 @@ export function GatewayView({
       {orderNotice && (
         <Alert variant={orderNotice.variant}>
           <AlertTitle>x402 Gateway Execution</AlertTitle>
-          <AlertDescription>{orderNotice.text}</AlertDescription>
+          <AlertDescription>{orderNotice.text} {orderNotice.receipt && <a href={orderNotice.receipt} target="_blank" rel="noreferrer">View receipt</a>}</AlertDescription>
         </Alert>
       )}
 
@@ -208,6 +215,9 @@ export function GatewayView({
           </CardHeader>
           <CardPanel>
             <form onSubmit={handleExecuteCheckout} className="grid gap-3 sm:grid-cols-12">
+{testnetPilot && <label>Delegated agent <select value={checkoutAgent?.alias ?? ''} onChange={e => setCheckoutAlias(e.target.value)}>
+                {activeAgents.map(a => <option key={a.alias} value={a.alias}>{a.label} ({a.alias})</option>)}
+              </select></label>}
               <div className="sm:col-span-6">
                 <Select
                   ariaLabel="Select target merchant domain"

@@ -40,6 +40,19 @@ export interface AppConfig {
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
+  // Render dashboard services can be deployed without Blueprint environment defaults.
+  if (env.RENDER_EXTERNAL_HOSTNAME === 'clearance-testnet.onrender.com' && env.CLEARANCE_NETWORK !== 'mainnet') {
+    env = {
+      CLEARANCE_WALLET_ORIGIN: 'https://clearance.cv',
+      SWARM_REGISTRY_CONTRACT_INDEX: '13377',
+      ESCROW_CONTRACT_INDEX: '13378',
+      REPUTATION_CONTRACT_INDEX: '13379',
+      ESCROW_MODULE_REFERENCE: '6637f6d8b3b86bbe55b1bf55a37510b502d3e36326879efbfb848add810bd2ca',
+      CIS8_MODULE_REFERENCE: '3236c12fade1b559935906df2e0e43a372234eac5d40599d6e6cb12cdd6b9afd',
+      CIS8004_MODULE_REFERENCE: '0e57473715d1c2a364fa626b8783688db32b7fac9d0e2fc97043da91e1a7d3eb',
+      ...env,
+    };
+  }
   const sponsorAccount = env.CONCORDIUM_SPONSOR_ACCOUNT?.trim();
   const sponsorKey = env.CONCORDIUM_SPONSOR_PRIVATE_KEY?.trim();
   const offlineMode = env.CLEARANCE_OFFLINE_MODE !== 'false';

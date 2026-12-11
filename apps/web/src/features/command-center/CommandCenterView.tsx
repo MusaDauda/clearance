@@ -72,6 +72,11 @@ const PRESET_COMMANDS: ReadonlyArray<{ label: string; command: string }> = [
   },
 ];
 
+const TESTNET_COMMANDS = [
+  { label: '75 tEURQ purchase', command: '/buy @base-budget-500 from clearance.cv for 75 tEURQ' },
+  { label: '125 tEURQ approval', command: '/buy @solana-budget-500 from clearance.cv for 125 tEURQ' },
+];
+
 function stepIcon(status: 'passed' | 'pending' | 'paused' | 'blocked') {
   switch (status) {
     case 'passed':
@@ -321,11 +326,12 @@ export function CommandCenterView({
   onChanged: () => void;
   testnetPilot?: boolean;
 }) {
-  const [command, setCommand] = useState(PRESET_COMMANDS[0]!.command);
+  const [command, setCommand] = useState((testnetPilot ? TESTNET_COMMANDS : PRESET_COMMANDS)[0]!.command);
   const [busy, setBusy] = useState(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{
+    receipt?: string;
     variant: 'success' | 'warning' | 'error' | 'info';
     title: string;
     detail: string;
@@ -390,7 +396,7 @@ export function CommandCenterView({
       if (testnetPilot) {
         const lower = cmdText.trim().toLowerCase();
         if (lower.startsWith('/revoke')) {
-          const alias = lower.includes('sol') ? 'solana-settlement-demo' : 'base-settlement-demo';
+          const alias = lower.replace(/^\/revoke\s+@/, '');
           const res = await api.hostedRevokeAgent(alias, 'Revoked via Command Center');
           setFeedback(
             res.ok
@@ -405,42 +411,20 @@ export function CommandCenterView({
                   detail: res.data.message ?? `HTTP ${res.status}`,
                 },
           );
-        } else if (lower.includes('verify.io') || lower.includes('spoof')) {
-          setFeedback({
-            variant: 'error',
-            title: 'Blocked: DOMAIN_MANIFEST_MISMATCH (HTTP 403)',
-            detail: 'Unverified merchant origin rejected fail-closed with â‚¬0.00 tEURQ moved.',
-          });
-        } else if (lower.includes('500') || lower.includes('0.15')) {
-          const res = await api.hostedOverCapOrder();
-          setFeedback(
-            res.ok && res.data.run
-              ? {
-                  variant: 'warning',
-                  title: 'HTTP 402 HUMAN_CONSENT_REQUIRED',
-                  detail: `Testnet Order #${res.data.run.orderId} (0.15 tEURQ) paused above 0.10 tEURQ auto-cap. Approve in Approvals or Overview.`,
-                }
-              : {
-                  variant: 'error',
-                  title: 'Order blocked',
-                  detail: res.data.message ?? `HTTP ${res.status}`,
-                },
-          );
         } else {
-          const res = await api.hostedUnderCapOrder();
-          setFeedback(
-            res.ok && res.data.run
-              ? {
-                  variant: 'success',
-                  title: `Settled Testnet Order #${res.data.run.orderId}`,
-                  detail: `Locked, committed & released 0.09 tEURQ on <13378,0> (tx ${shortHash(String(res.data.run.details.releaseTxHash ?? ''), 10, 8)}).`,
-                }
-              : {
-                  variant: 'error',
-                  title: 'Testnet settlement rejected',
-                  detail: res.data.message ?? `HTTP ${res.status}`,
-                },
-          );
+          const match = /^\/buy @([a-z0-9-]+) from ([a-z0-9.-]+) for (\d{1,9}(?:\.\d{1,6})?) teurq$/.exec(lower);
+          if (!match) throw new Error('Use /buy @agent from clearance.cv for 75 tEURQ');
+          const fleet = await api.hostedOverview();
+          const agent = fleet.agents.find(a => a.alias === match[1] && !a.revoked);
+          if (!agent) throw new Error('Select an active delegated agent');
+          const amount = Math.round(Number(match[3]) * 1_000_000);
+          const terms = { agentAlias: agent.alias, amountMinor: String(amount), merchantDomain: match[2]! };
+          const res = amount > Number(agent.perTxCapMinor) ? await api.hostedOverCapOrder(terms) : await api.hostedUnderCapOrder(terms);
+          if (!res.ok || !res.data.run) throw new Error(res.data.message ?? 'Checkout failed');
+          const run = res.data.run;
+          setFeedback({ variant: run.state === 'pending_approval' ? 'warning' : 'success',
+            title: `Order #${run.orderId}`, detail: `${match[3]} tEURQ · ${run.state}`,
+            receipt: String(run.details.ccdscanUrl ?? '') });
         }
         onChanged();
         return;
@@ -1002,7 +986,7 @@ export function CommandCenterView({
                 </CardDescription>
               </div>
               <div className="flex flex-wrap gap-1.5">
-                {PRESET_COMMANDS.map((preset) => (
+                {(testnetPilot ? TESTNET_COMMANDS : PRESET_COMMANDS).map((preset) => (
                   <button
                     key={preset.label}
                     type="button"
@@ -1050,7 +1034,7 @@ export function CommandCenterView({
             {feedback && (
               <Alert variant={feedback.variant}>
                 <AlertTitle>{feedback.title}</AlertTitle>
-                <AlertDescription>{feedback.detail}</AlertDescription>
+                <AlertDescription>{feedback.detail} {feedback.receipt && <a href={feedback.receipt} target="_blank" rel="noreferrer">View receipt</a>}</AlertDescription>
               </Alert>
             )}
           </CardPanel>

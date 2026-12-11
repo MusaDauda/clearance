@@ -191,7 +191,7 @@ export function registerLiveHostedAgentRoutes(
     }
   }
 
-  async function isRevoked(alias: AgentAlias): Promise<{ revoked: boolean; reason: string | null }> {
+  async function isRevoked(alias: string): Promise<{ revoked: boolean; reason: string | null }> {
     if (!pool) return memRevoked.get(alias) ?? { revoked: false, reason: null };
     const { rows: [row] } = await pool.query<{ revoked: boolean; revoked_reason: string | null }>(
       `SELECT revoked, revoked_reason FROM cl_live.hosted_agent_authorities WHERE alias = $1`,
@@ -497,24 +497,37 @@ export function registerLiveHostedAgentRoutes(
     });
   });
 
-  type CheckoutTerms = { merchantDomain?: string; amountMinor?: string };
+  async function checkoutAgent(alias: string) {
+    if (Object.hasOwn(catalog, alias)) return catalog[alias as AgentAlias];
+    const agent = pool ? (await pool.query(
+      "SELECT agent FROM cl_live.hosted_delegations WHERE alias = $1 AND agent->>'finalized' = 'true'",
+      [alias],
+    )).rows[0]?.agent : localDelegations.get(alias);
+    if (!agent?.finalized || Date.parse(agent.expiresAt) <= Date.now()) {
+      throw new ClearanceError('AGENT_UNAVAILABLE', 'Select a finalized, active delegation', 400);
+    }
+    return agent as { publicKeyHex: string; perTxCapMinor: string; dailyCapMinor: string };
+  }
 
-  function checkoutAmount(body: CheckoutTerms | undefined, overCap: boolean): string {
+  type CheckoutTerms = { agentAlias?: string; merchantDomain?: string; amountMinor?: string };
+
+  function checkoutAmount(body: CheckoutTerms | undefined, overCap: boolean, agent: { dailyCapMinor: string; perTxCapMinor: string }): string {
     const merchant = body?.merchantDomain ?? DOMAIN;
     const amount = body?.amountMinor ?? (overCap ? '150000' : '90000');
     if (merchant !== DOMAIN) {
       throw new ClearanceError('MERCHANT_UNAVAILABLE', 'The hosted Testnet seller is clearance.cv', 400);
     }
-    if (typeof amount !== 'string' || !/^[1-9][0-9]{0,5}$/.test(amount) ||
-        BigInt(amount) > 400_000n || (BigInt(amount) > 100_000n) !== overCap) {
-      throw new ClearanceError('INVALID_ORDER_AMOUNT', 'Amount must match the selected approval path and fit within the 0.40 tEURQ daily cap', 400);
+    if (typeof amount !== 'string' || !/^[1-9][0-9]{0,15}$/.test(amount) ||
+        BigInt(amount) > BigInt(agent.dailyCapMinor) || (BigInt(amount) > BigInt(agent.perTxCapMinor)) !== overCap) {
+      throw new ClearanceError('INVALID_ORDER_AMOUNT', 'Amount must match the selected approval path and fit within the selected agent daily cap', 400);
     }
     return amount;
   }
 
   app.post<{ Body: CheckoutTerms }>('/api/v1/hosted/orders/under-cap', async (req, reply) => {
     await authorizeHostedMutation(req);
-    const alias: AgentAlias = 'base-settlement-demo';
+    const alias = req.body?.agentAlias ?? 'base-settlement-demo';
+    const agent = await checkoutAgent(alias);
     const auth = await isRevoked(alias);
     if (auth.revoked) {
       throw new ClearanceError('AGENT_REVOKED', `Agent ${alias} spending authority is revoked`, 403);
@@ -523,7 +536,7 @@ export function registerLiveHostedAgentRoutes(
     await enforceHourlyQuota();
 
     const orderId = randomBytes(6).readUIntBE(0, 6).toString();
-    const amountMinor = checkoutAmount(req.body, false);
+    const amountMinor = checkoutAmount(req.body, false, agent);
     const domainHash = sha256Bytes(DOMAIN);
     const schemaHash = sha256Bytes(SCHEMA_JSON);
     const expiresAt = new Date(Date.now() + 28_000).toISOString();
@@ -558,7 +571,7 @@ export function registerLiveHostedAgentRoutes(
       senderSigningKeyHex: signers.buyerKey,
       payload: {
         order_id: BigInt(orderId),
-        sub_agent_key: [...Buffer.from(catalog[alias].publicKeyHex, 'hex')],
+        sub_agent_key: [...Buffer.from(agent.publicKeyHex, 'hex')],
         seller_account: signers.sellerAccount,
         seller_badge_id: sellerBadgeId,
         domain_hash: domainHash,
@@ -622,13 +635,14 @@ export function registerLiveHostedAgentRoutes(
 
   app.post<{ Body: CheckoutTerms }>('/api/v1/hosted/orders/over-cap', async (req, reply) => {
     await authorizeHostedMutation(req);
-    const alias: AgentAlias = 'solana-settlement-demo';
+    const alias = req.body?.agentAlias ?? 'solana-settlement-demo';
+    const agent = await checkoutAgent(alias);
     const auth = await isRevoked(alias);
     if (auth.revoked) {
       throw new ClearanceError('AGENT_REVOKED', `Agent ${alias} spending authority is revoked`, 403);
     }
     const orderId = randomBytes(6).readUIntBE(0, 6).toString();
-    const amountMinor = checkoutAmount(req.body, true);
+    const amountMinor = checkoutAmount(req.body, true, agent);
     const run: HostedRunRecord = {
       runId: randomUUID(),
       action: 'solana-over-cap',
@@ -640,7 +654,7 @@ export function registerLiveHostedAgentRoutes(
         sellerAccount,
         sellerBadgeId,
         sku: 'Market Telemetry Feed (Premium)',
-        holdReason: 'Order exceeds the 0.10 tEURQ automatic cap',
+        holdReason: 'Order exceeds the delegated per-transaction cap',
       },
       createdAtIso: new Date().toISOString(),
     };
@@ -662,7 +676,8 @@ export function registerLiveHostedAgentRoutes(
     if (pending.details.sellerAccount !== sellerAccount || pending.details.sellerBadgeId !== sellerBadgeId) {
       throw new ClearanceError('MERCHANT_CHANGED', 'The seller changed after the order was created', 409);
     }
-    const alias = pending.agentAlias as AgentAlias;
+    const alias = pending.agentAlias;
+    const agent = await checkoutAgent(alias);
     const auth = await isRevoked(alias);
     if (auth.revoked) {
       throw new ClearanceError('AGENT_REVOKED', `Agent ${alias} spending authority is revoked`, 403);
@@ -713,7 +728,7 @@ export function registerLiveHostedAgentRoutes(
       senderSigningKeyHex: signers.buyerKey,
       payload: {
         order_id: BigInt(orderId),
-        sub_agent_key: [...Buffer.from(catalog[alias].publicKeyHex, 'hex')],
+        sub_agent_key: [...Buffer.from(agent.publicKeyHex, 'hex')],
         seller_account: signers.sellerAccount,
         seller_badge_id: sellerBadgeId,
         domain_hash: domainHash,

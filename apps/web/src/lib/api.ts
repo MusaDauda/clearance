@@ -272,6 +272,7 @@ export interface AuditEventItem {
 }
 
 export interface HostedAgentItem {
+  policyTxHash?: string;
   alias: string;
   namespace: 'eip155:84532' | 'solana:devnet';
   label: string;
@@ -437,8 +438,8 @@ export const api = {
   }) => postJson<{ agent?: HostedAgentItem; txHash?: string; code?: string; message?: string }>('/api/v1/hosted/delegations', body),
   saveTestnetCaps: (autoSpendCapMinor: string, dailySwarmCapMinor: string) =>
     patchJson<{ message?: string }>('/api/v1/policies', { autoSpendCapMinor, dailySwarmCapMinor }),
-  hostedUnderCapOrder: (terms?: { merchantDomain: string; amountMinor: string }) => postJson<{ run?: HostedRunItem; message?: string; code?: string }>('/api/v1/hosted/orders/under-cap', terms ?? {}),
-  hostedOverCapOrder: (terms?: { merchantDomain: string; amountMinor: string }) => postJson<{ run?: HostedRunItem; message?: string; code?: string }>('/api/v1/hosted/orders/over-cap', terms ?? {}),
+  hostedUnderCapOrder: (terms?: { agentAlias?: string; merchantDomain: string; amountMinor: string }) => postJson<{ run?: HostedRunItem; message?: string; code?: string }>('/api/v1/hosted/orders/under-cap', terms ?? {}),
+  hostedOverCapOrder: (terms?: { agentAlias?: string; merchantDomain: string; amountMinor: string }) => postJson<{ run?: HostedRunItem; message?: string; code?: string }>('/api/v1/hosted/orders/over-cap', terms ?? {}),
   hostedApproveOrder: (orderId: string) =>
     postJson<{ run?: HostedRunItem; message?: string; code?: string }>(`/api/v1/hosted/orders/${encodeURIComponent(orderId)}/approve`, {}),
   hostedTimeoutRefund: (resumeOnly = false, orderId?: string) => postJson<{ run?: HostedRunItem; message?: string; code?: string }>('/api/v1/hosted/orders/timeout-refund', { resumeOnly, orderId }),
