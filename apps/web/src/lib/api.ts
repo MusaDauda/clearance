@@ -272,7 +272,6 @@ export interface AuditEventItem {
 }
 
 export interface HostedAgentItem {
-  policyTxHash?: string;
   alias: string;
   namespace: 'eip155:84532' | 'solana:devnet';
   label: string;
