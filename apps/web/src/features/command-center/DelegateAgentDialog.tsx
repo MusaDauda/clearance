@@ -1,3 +1,5 @@
+import { secp256k1 } from '@noble/curves/secp256k1';
+import { ed25519 } from '@noble/curves/ed25519';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Copy, KeyRound, RefreshCw, ShieldCheck } from 'lucide-react';
 import { api, type SubAgentItem } from '@/lib/api';
@@ -247,6 +249,31 @@ export function DelegateAgentDialog({
   }
 
   function handleGenerateKey() {
+    if (testnetPilot) {
+      try {
+        const base = chainType === 'evm-secp256k1';
+        const curve = base ? secp256k1 : ed25519;
+        const secret = curve.utils.randomPrivateKey();
+        try {
+          const publicKey = base ? secp256k1.getPublicKey(secret, true) : ed25519.getPublicKey(secret);
+          const hex = (bytes: Uint8Array) => Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+          const publicKeyHex = hex(publicKey);
+          const contents = base ? { network: 'base-sepolia', publicKeyHex, privateKey: '0x' + hex(secret) }
+            : [...secret, ...publicKey];
+          const url = URL.createObjectURL(new Blob([JSON.stringify(contents)], { type: 'application/json' }));
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = `clearance-${base ? 'base' : 'solana'}-${publicKeyHex.slice(0, 12)}.json`;
+          link.click();
+          window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+          setPublicKeyHex(publicKeyHex);
+          setError(null);
+        } finally { secret.fill(0); }
+      } catch {
+        setError({ title: 'Key generation failed', detail: 'Try again or paste an existing agent public key.' });
+      }
+      return;
+    }
     const nextNonce = keyNonce + 1;
     setKeyNonce(nextNonce);
     setError(null);
@@ -372,7 +399,7 @@ export function DelegateAgentDialog({
           <DialogTitle className="mt-1">Delegate Cross-Chain Sub-Agent</DialogTitle>
           <DialogDescription>
             {testnetPilot
-              ? 'Paste a public key you control. The signed-in Testnet operator delegates it on the Concordium swarm contract with the limits below.'
+              ? 'Generate a keypair here or paste your agent public key. Keep the downloaded private key file with your agent. Sign in with the hosted operator wallet to delegate.'
               : 'Bind an external Base or Solana public key under this principal’s CIS-8004 badge and enforce per-transaction and 24-hour spending caps.'}
           </DialogDescription>
         </DialogHeader>
@@ -437,7 +464,7 @@ export function DelegateAgentDialog({
                 <FieldLabel htmlFor="delegate-pubkey">
                   Public Key Hex ({keyType})
                 </FieldLabel>
-                {!testnetPilot && <Button
+                <Button
                   type="button"
                   variant="outline"
                   size="sm"
@@ -446,8 +473,8 @@ export function DelegateAgentDialog({
                   className="h-7 px-2.5 text-[11px]"
                 >
                   {!keyGenerating && <RefreshCw className="h-3 w-3" aria-hidden="true" />}
-                  Generate Key
-                </Button>}
+                  {testnetPilot ? 'Generate & save keypair' : 'Generate Key'}
+                </Button>
               </div>
               <Input
                 id="delegate-pubkey"
@@ -501,7 +528,7 @@ export function DelegateAgentDialog({
               )}
             </Field>
 
-            <div className="rounded-[2px] border border-border bg-muted/25 p-3.5 space-y-2">
+            {!testnetPilot && <div className="rounded-[2px] border border-border bg-muted/25 p-3.5 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
                   <KeyRound className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
@@ -563,7 +590,7 @@ export function DelegateAgentDialog({
                   Canonical payload preview unavailable right now.
                 </p>
               )}
-            </div>
+            </div>}
 
             <div
               aria-label="Concordium registration sequence"

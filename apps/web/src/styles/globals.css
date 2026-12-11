@@ -199,3 +199,9 @@
     transform: none !important;
   }
 }
+
+select, select option {
+  background-color: var(--popover);
+  color: var(--popover-foreground);
+}
+.dark select { color-scheme: dark; }
