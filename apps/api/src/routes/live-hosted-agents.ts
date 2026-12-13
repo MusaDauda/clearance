@@ -1021,6 +1021,15 @@ export function registerLiveHostedAgentRoutes(
     });
   });
 
+  app.get('/api/v1/compliance/export.pdf', async (_req, reply) => {
+    const { pdf } = await buildHostedDossier();
+    return reply
+      .headers(noStore)
+      .header('Content-Type', 'application/pdf')
+      .header('Content-Disposition', 'attachment; filename="clearance-article12-dossier.pdf"')
+      .send(pdf);
+  });
+
   if (!cfg.databaseUrl && cfg.walletOrigin) {
     const genesisHash = cfg.genesisHash ?? '4221332d34e1694168c2a0c0b3fd0f273809612cb13d000d5c2e00e85f50f796';
     const accountPattern = /^[1-9A-HJ-NP-Za-km-z]{45,55}$/;
@@ -1394,15 +1403,6 @@ export function registerLiveHostedAgentRoutes(
         pdfBase64: pdf.toString('base64'),
         pdfByteLength: pdf.byteLength,
       });
-    });
-
-    app.get('/api/v1/compliance/export.pdf', async (_req, reply) => {
-      const { pdf } = await buildHostedDossier();
-      return reply
-        .headers(noStore)
-        .header('Content-Type', 'application/pdf')
-        .header('Content-Disposition', 'attachment; filename="clearance-article12-dossier.pdf"')
-        .send(pdf);
     });
 
     app.post('/api/v1/compliance/verify', async (req, reply) => {

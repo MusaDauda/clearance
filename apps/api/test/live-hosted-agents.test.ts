@@ -188,6 +188,10 @@ describe('live hosted sponsored agent routes', () => {
     const { bundle, pdfBase64 } = exp.json();
     expect(Buffer.from(pdfBase64, 'base64').subarray(0, 8).toString('ascii')).toBe('%PDF-1.4');
     expect(verifySignedDossier(bundle).valid).toBe(true);
+    const pdf = await app.inject({ method: 'GET', url: '/api/v1/compliance/export.pdf' });
+    expect(pdf.statusCode).toBe(200);
+    expect(pdf.headers['content-type']).toContain('application/pdf');
+    expect(pdf.rawPayload.subarray(0, 8).toString('ascii')).toBe('%PDF-1.4');
     expect(bundle.dossier.escrowAndSybilAudit).toHaveLength(3);
   });
 
