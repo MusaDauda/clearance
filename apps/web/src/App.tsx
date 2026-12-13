@@ -853,6 +853,7 @@ function ClearanceApplication() {
           )}
           {consoleRoute === '/command' && (
             <CommandCenterView
+              hostedBuyer={ho?.buyerAccount}
               testnetPilot={isTestnetPilot}
               principal={topologyQuery.data?.principal ?? effectiveTelemetry?.principal}
               telemetry={effectiveTelemetry}

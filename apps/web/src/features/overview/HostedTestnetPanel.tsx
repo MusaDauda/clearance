@@ -1,3 +1,4 @@
+import { useConcordiumWallet } from '@/lib/wallet';
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, Clock, ExternalLink, FileDown, ShieldAlert, ShieldCheck, Zap } from 'lucide-react';
@@ -21,6 +22,8 @@ export function HostedTestnetPanel() {
   const [notice, setNotice] = useState<{ variant: 'success' | 'info' | 'error'; title: string; detail: string; link?: string } | null>(null);
 
   const data = overview.data;
+  const { accountAddress } = useConcordiumWallet();
+  const canOperate = !!accountAddress && accountAddress === data?.buyerAccount;
   const [alias, setAlias] = useState('');
   const [price, setPrice] = useState('75');
   const agent = data?.agents.find(item => item.alias === alias && !item.revoked);
@@ -61,7 +64,7 @@ export function HostedTestnetPanel() {
       setNotice({
         variant: 'info',
         title: `Order #${res.data.run.orderId} Held for Approval`,
-        detail: 'Amount exceeds the selected agent�s per-transaction cap. Review and approve below to settle on-chain.',
+        detail: 'Amount exceeds the selected agent’s per-transaction cap. Review and approve below to settle on-chain.',
       });
       await refresh();
     } catch (err) {
@@ -240,9 +243,10 @@ export function HostedTestnetPanel() {
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <CardTitle>Live Testnet Agent Settlement Workflow</CardTitle>
+              <CardTitle>Hosted Testnet escrow</CardTitle>
               <CardDescription>
-                Execute real Base &amp; Solana agent orders settled in tEURQ on Concordium Testnet.
+                Only the hosted treasury operator can submit sponsored orders.
+                {!canOperate && <> For your own agent, open <a className="underline" href="/command">Command Center / My wallet agents</a> and choose Place wallet order.</>}
               </CardDescription>
             </div>
             <Badge variant={data.hostedExecutionEnabled ? 'success' : 'warning'}>
@@ -256,20 +260,20 @@ export function HostedTestnetPanel() {
             {data.agents.filter(a => !a.revoked).map(a => <option key={a.alias} value={a.alias}>{a.label} ({a.alias})</option>)}
           </select></label>
           <label>Price (tEURQ) <input value={price} onChange={e => setPrice(e.target.value)} inputMode="decimal" /></label>
-          {agent && <span>Per order {Number(agent.perTxCapMinor) / 1e6} � Daily {Number(agent.dailyCapMinor) / 1e6} tEURQ</span>}
-          <Button disabled={!agent || !amount || amount > Number(agent.dailyCapMinor) || !!busyAction || !data.hostedExecutionEnabled}
+          {agent && <span>Per order {Number(agent.perTxCapMinor) / 1e6} · Daily {Number(agent.dailyCapMinor) / 1e6} tEURQ</span>}
+          <Button disabled={!canOperate || !agent || !amount || amount > Number(agent.dailyCapMinor) || !!busyAction || !data.hostedExecutionEnabled}
             onClick={() => void (amount > Number(agent?.perTxCapMinor) ? runOverCap(true) : runUnderCap(true))}>
             {agent && amount > Number(agent.perTxCapMinor) ? 'Request approval' : 'Purchase'}
           </Button>
-          <Button disabled={Boolean(busyAction) || !data.hostedExecutionEnabled} onClick={() => void runUnderCap()}>
+          <Button disabled={!canOperate || Boolean(busyAction) || !data.hostedExecutionEnabled} onClick={() => void runUnderCap()}>
             <Zap className="mr-1.5 h-4 w-4" />
             {busyAction === 'under-cap' ? 'Settling Base Order…' : 'Base Under-Cap Order (0.09 tEURQ)'}
           </Button>
-          <Button variant="outline" disabled={Boolean(busyAction)} onClick={() => void runOverCap()}>
+          <Button variant="outline" disabled={!canOperate || Boolean(busyAction)} onClick={() => void runOverCap()}>
             <ShieldAlert className="mr-1.5 h-4 w-4" />
             {busyAction === 'over-cap' ? 'Holding Order…' : 'Solana Over-Cap Order (0.15 tEURQ)'}
           </Button>
-          <Button variant="outline" disabled={Boolean(busyAction) || !data.hostedExecutionEnabled} onClick={() => void runTimeoutRefund()}>
+          <Button variant="outline" disabled={!canOperate || Boolean(busyAction) || !data.hostedExecutionEnabled} onClick={() => void runTimeoutRefund()}>
             <Clock className="mr-1.5 h-4 w-4" />
             {busyAction === 'timeout' ? 'Waiting for SLA Refund…' : 'Base Timeout Refund (0.075 tEURQ)'}
           </Button>
@@ -302,7 +306,7 @@ export function HostedTestnetPanel() {
                 </div>
                 <Button
                   size="sm"
-                  disabled={Boolean(busyAction) || !data.hostedExecutionEnabled}
+                  disabled={!canOperate || Boolean(busyAction) || !data.hostedExecutionEnabled}
                   onClick={() => void approveOrder(item.orderId)}
                 >
                   <CheckCircle2 className="mr-1.5 h-4 w-4" />
@@ -352,7 +356,7 @@ export function HostedTestnetPanel() {
                     <Button
                       size="sm"
                       variant={agent.revoked ? 'default' : 'outline'}
-                      disabled={Boolean(busyAction)}
+                      disabled={!canOperate || Boolean(busyAction)}
                       onClick={() => void toggleAgent(agent.alias, agent.revoked)}
                     >
                       <ShieldCheck className="mr-1.5 h-3.5 w-3.5" />

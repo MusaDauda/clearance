@@ -94,7 +94,7 @@ export function WalletAgentPanel() {
     } catch (e) { setMessage(e instanceof Error ? e.message : 'Wallet request failed.'); }
     finally { setBusy(false); }
   }
-  return <section className="space-y-3 rounded border border-border p-4">
+  return <section id="wallet-agents" tabIndex={-1} className="space-y-3 rounded border border-border p-4">
     <h2 className="font-semibold">My wallet agents</h2>
     <p>Generate an agent for your connected wallet. Save its private key file. Registration requires two wallet confirmations and Testnet CCD for fees.</p>
     <label>Agent network <select disabled={busy} value={chain} onChange={e => setChain(e.target.value as Chain)}><option value="base">Base Sepolia</option><option value="solana">Solana Devnet</option></select></label>

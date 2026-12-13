@@ -317,6 +317,7 @@ export function CommandCenterView({
   escalations,
   delegateOpenRequest = 0,
   onChanged,
+  hostedBuyer,
   testnetPilot = false,
 }: {
   principal?: PrincipalState;
@@ -326,9 +327,16 @@ export function CommandCenterView({
   escalations: ConsentEscalation[];
   delegateOpenRequest?: number;
   onChanged: () => void;
+  hostedBuyer?: string;
   testnetPilot?: boolean;
 }) {
   const connectedWallet = useConcordiumWallet();
+  const walletOnly = testnetPilot && (!hostedBuyer || connectedWallet.accountAddress !== hostedBuyer);
+  function showWalletAgents() {
+    const panel = document.getElementById('wallet-agents');
+    panel?.focus({ preventScroll: true });
+    panel?.scrollIntoView({ block: 'center' });
+  }
   const [command, setCommand] = useState((testnetPilot ? TESTNET_COMMANDS : PRESET_COMMANDS)[0]!.command);
   const [busy, setBusy] = useState(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
@@ -353,9 +361,10 @@ export function CommandCenterView({
       lastConsumedDelegateRequest = delegateOpenRequest;
       setSubAgentDrawerOpen(false);
       setConsentDrawerOpen(false);
-      setDelegateOpen(true);
+      if (walletOnly) showWalletAgents();
+      else setDelegateOpen(true);
     }
-  }, [delegateOpenRequest]);
+  }, [delegateOpenRequest, walletOnly]);
 
   const pendingEscalations = escalations.filter((e) => e.status === 'AWAITING_HUMAN_CONSENT');
   const activeTrace = handshakes.find((t) => t.traceId === selectedTraceId) ?? handshakes[0];
@@ -426,7 +435,7 @@ export function CommandCenterView({
           if (!res.ok || !res.data.run) throw new Error(res.data.message ?? 'Checkout failed');
           const run = res.data.run;
           setFeedback({ variant: run.state === 'pending_approval' ? 'warning' : 'success',
-            title: `Order #${run.orderId}`, detail: `${match[3]} tEURQ � ${run.state}`,
+            title: `Order #${run.orderId}`, detail: `${match[3]} tEURQ · ${run.state}`,
             receipt: String(run.details.ccdscanUrl ?? '') });
         }
         onChanged();
@@ -638,6 +647,7 @@ export function CommandCenterView({
   return (
     <div className="space-y-5">
       {testnetPilot && <WalletAgentPanel key={connectedWallet.accountAddress} />}
+      {walletOnly && <p className="rounded border border-border p-4">Only the operator can spend from the hosted treasury below. Use My wallet agents above to register an agent, place orders and approve purchases.</p>}
       <Card>
         <CardPanel className="grid gap-5 py-4 lg:grid-cols-12 lg:items-center">
           <div className="flex flex-col justify-between gap-3.5 lg:col-span-5 lg:border-r lg:border-border/70 lg:pr-5">
@@ -678,9 +688,9 @@ export function CommandCenterView({
                 size="sm"
                 variant="default"
                 disabled={Boolean(principal?.globalKillSwitch)}
-                onClick={() => setDelegateOpen(true)}
+                onClick={() => walletOnly ? showWalletAgents() : setDelegateOpen(true)}
               >
-                + Delegate Sub-Agent
+                {walletOnly ? 'Manage my wallet agents' : '+ Delegate Sub-Agent'}
               </Button>
               {pendingEscalations.length > 0 && (
                 <Button
@@ -938,7 +948,7 @@ export function CommandCenterView({
                               variant="secondary"
                               size="sm"
                               loading={togglingId === agent.agentId}
-                              disabled={
+                              disabled={walletOnly ||
                                 revokingId === agent.agentId ||
                                 (isPaused && Boolean(principal?.globalKillSwitch))
                               }
@@ -961,7 +971,7 @@ export function CommandCenterView({
                           <Button
                             variant="destructive-outline"
                             size="sm"
-                            disabled={isRevoked || togglingId === agent.agentId}
+                            disabled={walletOnly || isRevoked || togglingId === agent.agentId}
                             loading={revokingId === agent.agentId}
                             onClick={() => void handleRevoke(agent)}
                             className="h-7 px-2.5 text-[11px]"
@@ -992,7 +1002,7 @@ export function CommandCenterView({
               <div className="flex flex-wrap gap-1.5">
                 {(testnetPilot ? TESTNET_COMMANDS : PRESET_COMMANDS).map((preset) => (
                   <button
-                    key={preset.label}
+                    key={preset.label} disabled={walletOnly}
                     type="button"
                     onClick={() => {
                       setCommand(preset.command);
@@ -1011,7 +1021,7 @@ export function CommandCenterView({
               className="flex flex-col gap-2 sm:flex-row"
               onSubmit={(e) => {
                 e.preventDefault();
-                void runCommand(command);
+                if (!walletOnly) void runCommand(command);
               }}
             >
               <div className="relative flex-1">
@@ -1029,7 +1039,7 @@ export function CommandCenterView({
                   placeholder="/buy @sub-agent-base-01 from acme-data.io for 15.00 tEURQ"
                 />
               </div>
-              <Button type="submit" size="sm" loading={busy} className="h-9 shrink-0 px-4">
+              <Button type="submit" disabled={walletOnly} size="sm" loading={busy} className="h-9 shrink-0 px-4">
                 <Send className="h-3.5 w-3.5" aria-hidden="true" />
                 Dispatch
               </Button>
@@ -1226,7 +1236,7 @@ export function CommandCenterView({
 
       <DelegateAgentDialog
         testnetPilot={testnetPilot}
-        open={delegateOpen}
+        open={delegateOpen && !walletOnly}
         onOpenChange={setDelegateOpen}
         principalAccount={principal?.principalAccount ?? ''}
         defaultPerTxMinor={testnetPilot ? 100_000_000 : principal?.autoSpendCapMinor}
@@ -1238,7 +1248,7 @@ export function CommandCenterView({
             title: `Delegated ${agent.handle} (${agent.chainNamespace})`,
             receipt: testnetPilot && txHash ? `https://testnet.ccdscan.io/?dcount=1&dentity=transaction&dhash=${txHash}` : undefined,
             detail: testnetPilot && txHash
-              ? `Concordium swarm delegation finalized � tx ${shortHash(txHash, 12, 8)}`
+              ? `Concordium swarm delegation finalized · tx ${shortHash(txHash, 12, 8)}`
               : txHash
               ? `CIS-8004 badge ${agent.badgeId} · sponsored tx ${shortHash(txHash, 12, 8)}`
               : `CIS-8004 badge ${agent.badgeId} anchored with €0.00 user gas.`,
